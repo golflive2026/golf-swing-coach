@@ -16,19 +16,25 @@ export async function createPose(model = 'lite') {
     runningMode: 'VIDEO', numPoses: 1,
     minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
   });
-  let lmk;
+  let lmk, delegate = 'GPU';
   try { lmk = await PoseLandmarker.createFromOptions(fileset, opts('GPU')); }
-  catch (e) { console.warn('GPU delegate failed, using CPU', e); lmk = await PoseLandmarker.createFromOptions(fileset, opts('CPU')); }
+  catch (e) { console.warn('GPU delegate failed, using CPU', e); delegate = 'CPU'; lmk = await PoseLandmarker.createFromOptions(fileset, opts('CPU')); }
   let lastTs = 0;
+  const stats = { delegate, model, calls: 0, found: 0, errors: 0, lastError: '', ms: 0 };
   return {
+    stats,
     // returns flat array [x,y,vis]*33 or null
     detect(source, tMs) {
       const ts = Math.max(lastTs + 1, Math.round(tMs));
       lastTs = ts;
       let r;
-      try { r = lmk.detectForVideo(source, ts); } catch (e) { console.warn(e); return null; }
+      const t0 = performance.now();
+      stats.calls++;
+      try { r = lmk.detectForVideo(source, ts); } catch (e) { stats.errors++; stats.lastError = String(e && e.message || e).slice(0, 200); return null; }
+      stats.ms = stats.ms * 0.9 + (performance.now() - t0) * 0.1;
       const p = r && r.landmarks && r.landmarks[0];
       if (!p) return null;
+      stats.found++;
       const lm = new Array(99);
       for (let i = 0; i < 33; i++) {
         lm[i * 3] = Math.round(p[i].x * 10000) / 10000;

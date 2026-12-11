@@ -45,10 +45,12 @@ function playFrames(v, until, cb) {
     let done = false;
     const finish = () => { if (done) return; done = true; v.pause(); res(); };
     v.addEventListener('ended', finish, { once: true });
-    v.addEventListener('pause', finish, { once: true }); // cancel
+    let got = false; // paused from outside (cancel) after playback started -> stop
+    const iv = setInterval(() => { if (done) clearInterval(iv); else if (got && v.paused) { clearInterval(iv); finish(); } }, 300);
     if (v.requestVideoFrameCallback) {
       const step = (now, meta) => {
         if (done) return;
+        got = true;
         cb(meta.mediaTime);
         if (meta.mediaTime >= until) return finish();
         v.requestVideoFrameCallback(step);
@@ -57,6 +59,7 @@ function playFrames(v, until, cb) {
     } else {
       const loop = () => {
         if (done) return;
+        got = got || !v.paused;
         cb(v.currentTime);
         if (v.currentTime >= until) return finish();
         requestAnimationFrame(loop);
@@ -67,29 +70,69 @@ function playFrames(v, until, cb) {
   });
 }
 
-// Pass 1: track the whole video at normal speed, then find swings.
-// Tries real-time and slowed (2x, 4x, 8x) time scales and keeps the one that finds most swings.
+// Pass 1: track the whole video, then find swings.
+// iPhone Safari only decodes frames for a video that is playing, so we PLAY it, slowed down
+// as much as needed for the phone's tracking speed to keep up (aiming for every frame), and
+// feed the tracker a small canvas copy of each frame (faster than the full-size video).
 export async function scanVideo(file, pose, opts = {}) {
-  const { host, onProgress, onFrame, onVideo } = opts;
+  const { host, onProgress, onFrame, onVideo, needTap } = opts;
   const url = URL.createObjectURL(file);
   const v = makeVideo(url, host);
+  const info = { method: 'play', rates: [], playError: '' };
   try {
     await loaded(v);
     onVideo && onVideo(v);
     const dur = v.duration;
-    // Step through the video frame by frame (not real-time playback), so every phone gets the
-    // same dense tracking no matter how fast its AI runs. Long videos use a coarser step.
-    const step = dur <= 30 ? 1 / 30 : dur <= 120 ? 1 / 20 : 1 / 12;
+    const sc = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(2, Math.round(v.videoWidth * sc)); cv.height = Math.max(2, Math.round(v.videoHeight * sc));
+    const cx = cv.getContext('2d', { willReadFrequently: false });
+    const target = dur <= 30 ? 20 : dur <= 120 ? 15 : 10; // tracked samples per second of video
     const frames = [];
-    let seen = 0;
-    for (let t = 0; t < dur - 0.01; t += step) {
-      if (opts.cancelled && opts.cancelled()) break;
-      await seek(v, t);
+    let seen = 0, ema = 40, rate = 0.5;
+    const sample = mt => {
+      const t0 = performance.now();
+      cx.drawImage(v, 0, 0, cv.width, cv.height);
+      const lm = pose.detect(cv, performance.now());
+      ema = ema * 0.8 + (performance.now() - t0) * 0.2;
       seen++;
-      const lm = pose.detect(v, performance.now());
-      if (lm) frames.push({ t: v.currentTime, lm });
+      if (lm) frames.push({ t: mt, lm });
       onFrame && onFrame(lm);
-      if (seen % 3 === 0) { onProgress && onProgress(Math.min(0.99, t / dur)); await new Promise(r => setTimeout(r, 0)); }
+      return lm;
+    };
+    await seek(v, 0);
+    let canPlay = true;
+    try { v.playbackRate = rate; await v.play(); v.pause(); }
+    catch (e) {
+      info.playError = String(e.message || e);
+      // iOS (e.g. Low Power Mode) may need a tap before a video can play
+      if (needTap) { try { await needTap(() => v.play()); v.pause(); } catch (e2) { canPlay = false; } } else canPlay = false;
+    }
+    await seek(v, 0);
+    if (canPlay) {
+      let lastAdj = 0;
+      await playFrames(v, dur, mt => {
+        if (opts.cancelled && opts.cancelled()) { v.pause(); return; }
+        sample(mt);
+        // adapt speed so we get ~target samples per video-second
+        const now = performance.now();
+        if (now - lastAdj > 400) {
+          lastAdj = now;
+          const want = Math.max(0.1, Math.min(1, 1000 / (ema * 1.25) / target));
+          if (Math.abs(want - rate) > 0.04) { rate = want; try { v.playbackRate = rate; } catch {} info.rates.push(+rate.toFixed(2)); }
+        }
+        if (seen % 4 === 0) onProgress && onProgress(Math.min(0.99, mt / dur));
+      });
+    } else {
+      // last resort: step through by seeking, waiting for each frame to be presented
+      info.method = 'seek';
+      for (let t = 0; t < dur - 0.01; t += 1 / target) {
+        if (opts.cancelled && opts.cancelled()) break;
+        await seek(v, t);
+        if (v.requestVideoFrameCallback) await Promise.race([new Promise(r => v.requestVideoFrameCallback(r)), new Promise(r => setTimeout(r, 120))]);
+        sample(v.currentTime);
+        if (seen % 4 === 0) { onProgress && onProgress(Math.min(0.99, t / dur)); await new Promise(r => setTimeout(r, 0)); }
+      }
     }
     const ar = v.videoWidth / v.videoHeight;
     // most swings wins; on a tie, the time scale whose downswing is closest to a real ~0.3 s
@@ -101,7 +144,8 @@ export async function scanVideo(file, pose, opts = {}) {
       const err = Math.abs(ds[ds.length >> 1] - 0.3);
       if (found.length > swings.length || (found.length === swings.length && err < bestErr)) { swings = found; ts = s; bestErr = err; }
     }
-    return { url, video: v, ar, ts, swings, frames, duration: dur, coverage: seen ? Math.round(100 * frames.length / seen) : 0 };
+    Object.assign(info, { seen, tracked: frames.length, detectMs: Math.round(ema), size: [v.videoWidth, v.videoHeight], readyState: v.readyState });
+    return { url, video: v, ar, ts, swings, frames, duration: dur, coverage: seen ? Math.round(100 * frames.length / seen) : 0, info };
   } catch (e) {
     v.remove(); URL.revokeObjectURL(url); throw e;
   }

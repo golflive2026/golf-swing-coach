@@ -25,7 +25,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '1.2';
+const APP_VERSION = '1.3';
 const DEFAULTS = { hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 1, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
 const saveSettings = () => { localStorage.setItem('gsc-settings', JSON.stringify(settings)); configureVoice({ on: settings.voiceOn, rate: settings.rate, voiceName: settings.voiceName }); };
@@ -288,7 +288,7 @@ $('#fileImport').onchange = async e => {
   const saved = results.reduce((a, r) => a + r.saved, 0), found = results.reduce((a, r) => a + r.found, 0);
   const missed = results.filter(r => !r.found).length;
   $('#importReport').innerHTML = `<div class="card"><b>Import: ${saved} swing${saved === 1 ? '' : 's'} saved from ${files.length} video${files.length > 1 ? 's' : ''}</b>
-    ${results.map(r => `<div class="small muted">${esc(r.name)}: ${r.error ? 'error: ' + esc(r.error) : r.found ? `${r.saved} swing${r.saved === 1 ? '' : 's'}${r.ts > 1 ? ` (slow-mo ${r.ts}×)` : ''}` : 'no swing found'} · tracked ${r.coverage}% of frames</div>`).join('')}
+    ${results.map(r => `<div class="small muted">${esc(r.name)}: ${r.error ? 'error: ' + esc(r.error) : r.coverage < 20 ? '<b style="color:var(--bad)">could not see your body in this video</b>' : r.found ? `${r.saved} swing${r.saved === 1 ? '' : 's'}${r.ts > 1 ? ` (slow-mo ${r.ts}×)` : ''}` : 'no swing found'} · tracked ${r.coverage}% of frames</div>`).join('')}
     ${missed ? `<p class="small">Missed some? Tap below and send the file to Claude, so I can tune the detector to your swings.</p><button class="btn small secondary" id="btnDiag2">Send tracking data to Claude</button>` : ''}</div>`;
   $('#btnDiag2')?.addEventListener('click', () => exportDiagnostics());
   toast(saved ? `Saved ${saved} swing${saved > 1 ? 's' : ''}` : 'No swings found', 3000);
@@ -308,9 +308,13 @@ async function importOne(file, p, label, state, cancel) {
       onVideo: v => { state.video = v; ov.width = v.videoWidth; ov.height = v.videoHeight; host.style.width = `min(100%, ${(42 * v.videoWidth / v.videoHeight).toFixed(1)}vh)`; },
       onProgress: pr => busy(`${label}finding swings… ${Math.round(pr * 100)}%`, pr, cancel),
       onFrame: lm => { octx.clearRect(0, 0, ov.width, ov.height); if (lm) drawSkeleton(octx, lm, ov.width, ov.height, { width: Math.max(3, ov.width / 200) }); },
+      needTap: fn => new Promise((res, rej) => {
+        const b = $('#busyTap'); b.classList.remove('hidden');
+        b.onclick = () => { b.classList.add('hidden'); Promise.resolve(fn()).then(res, rej); };
+      }),
     });
     r.coverage = scan.coverage; r.ts = scan.ts; r.found = scan.swings.length;
-    lastScans.push({ kind: 'import', name: r.name, ar: scan.ar, duration: scan.duration, frames: scan.frames, found: r.found });
+    lastScans.push({ kind: 'import', name: r.name, ar: scan.ar, duration: scan.duration, frames: scan.frames, found: r.found, ts: scan.ts, info: scan.info, pose: { ...p.stats } });
     while (lastScans.length > 3) lastScans.shift();
     if (state.cancelled) return r;
     const v = scan.video, ts = scan.ts;
@@ -347,6 +351,7 @@ async function exportDiagnostics() {
   const data = {
     app: 'golf-swing-coach', version: APP_VERSION, created: new Date().toISOString(), ua: navigator.userAgent,
     settings: { hand: settings.hand, model: settings.model, fps: settings.fps, camera: settings.camera },
+    pose: pose ? { ...pose.stats } : null,
     live: L.diag.length ? { ar: L.ar, frames: round(L.diag) } : null,
     imports: lastScans.map(s => ({ ...s, frames: round(s.frames) })),
   };
@@ -685,4 +690,4 @@ $('#btnClear').onclick = async () => {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => {};
 document.addEventListener('visibilitychange', () => { if (document.hidden && L.on) stopCamera(); });
-window.__gsc = { store, buildSwing, openViewer, renderLibrary, showTab, setPose: p => { pose = p; poseModel = settings.model; } }; // test/debug hook
+window.__gsc = { store, buildSwing, openViewer, renderLibrary, showTab, setPose: p => { pose = p; poseModel = settings.model; }, diag: () => lastScans.map(x => ({ name: x.name, n: x.frames.length, ts: x.ts, info: x.info, pose: x.pose })) }; // test/debug hook
