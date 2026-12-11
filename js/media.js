@@ -21,9 +21,10 @@ export async function seek(v, t) {
 }
 
 export async function loaded(v) {
-  if (v.readyState < 1) await once(v, 'loadedmetadata');
-  if (!Number.isFinite(v.duration)) { // webm without duration: force-calc
-    v.currentTime = 1e7; await once(v, 'seeked'); v.currentTime = 0; await once(v, 'seeked');
+  if (v.readyState < 1) await Promise.race([once(v, 'loadedmetadata'), once(v, 'error'), new Promise(r => setTimeout(r, 8000))]);
+  const within = (p, ms) => Promise.race([p, new Promise(r => setTimeout(r, ms))]);
+  if (!Number.isFinite(v.duration)) { // webm without duration: force-calc (never hang)
+    v.currentTime = 1e7; await within(once(v, 'seeked'), 2000); v.currentTime = 0; await within(once(v, 'seeked'), 2000);
   }
   if (v.readyState < 2) await Promise.race([once(v, 'loadeddata'), new Promise(r => setTimeout(r, 1500))]);
 }

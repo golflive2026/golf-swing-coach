@@ -28,7 +28,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '1.5';
+const APP_VERSION = '1.5.1';
 const DEFAULTS = { lang: 'en', heightCm: 178, hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 1, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
 const saveSettings = () => { localStorage.setItem('gsc-settings', JSON.stringify(settings)); configureVoice({ on: settings.voiceOn, rate: settings.rate, voiceName: settings.voiceName, lang: settings.lang }); };
@@ -39,11 +39,11 @@ const UI = {
   en: { tRecord: 'Record', tLibrary: 'Library', tProgress: 'Progress', tCoach: 'Coach', hLibrary: 'Swing library', hProgress: 'Progress', hCoach: 'Your coach',
     import: 'Import video', howFilm: 'How to film (1–3 angles)', whatFix: 'What to fix', measure: 'Measurements', share: 'Send to Claude for a deep review', del: 'Delete swing',
     diag: 'Missed a swing? Send tracking data to Claude', back: '◀︎ Back', repeat: '↻ Repeat', practice: 'Practice now: record with this focus',
-    start: 'Start camera', stop: 'Stop camera', play: 'Play', pause: 'Pause', next: 'Next ▶︎', done: 'Done ✓', auto: '▶︎ Talk me through all steps', stopV: '■ Stop' },
+    sendAll: '📤 Send all my swings to Claude', start: 'Start camera', stop: 'Stop camera', play: 'Play', pause: 'Pause', next: 'Next ▶︎', done: 'Done ✓', auto: '▶︎ Talk me through all steps', stopV: '■ Stop' },
   bg: { tRecord: 'Запис', tLibrary: 'Библиотека', tProgress: 'Напредък', tCoach: 'Треньор', hLibrary: 'Библиотека с замахи', hProgress: 'Напредък', hCoach: 'Вашият треньор',
     import: 'Внеси видео', howFilm: 'Как да снимате (1–3 ъгъла)', whatFix: 'Какво да поправите', measure: 'Измервания', share: 'Изпрати на Claude за подробен анализ', del: 'Изтрий замаха',
     diag: 'Пропуснат замах? Изпратете данните на Claude', back: '◀︎ Назад', repeat: '↻ Повтори', practice: 'Тренирай сега с тази цел',
-    start: 'Пусни камерата', stop: 'Спри камерата', play: 'Пусни', pause: 'Пауза', next: 'Напред ▶︎', done: 'Готово ✓', auto: '▶︎ Преведи ме през всички стъпки', stopV: '■ Спри' },
+    sendAll: '📤 Изпрати всички замахи на Claude', start: 'Пусни камерата', stop: 'Спри камерата', play: 'Пусни', pause: 'Пауза', next: 'Напред ▶︎', done: 'Готово ✓', auto: '▶︎ Преведи ме през всички стъпки', stopV: '■ Спри' },
 };
 const ui = k => (UI[LG()] || UI.en)[k] ?? UI.en[k];
 function applyUI() { $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); document.documentElement.lang = LG(); }
@@ -317,7 +317,7 @@ async function importOne(file, p, label, state, cancel) {
       onProgress: pr => busy(`${label}finding swings… ${Math.round(pr * 100)}%`, pr, cancel),
       onFrame: lm => { octx.clearRect(0, 0, ov.width, ov.height); if (lm) drawSkeleton(octx, lm, ov.width, ov.height, { width: Math.max(3, ov.width / 200) }); },
       needTap: fn => new Promise((res, rej) => {
-        const b = $('#busyTap'); b.classList.remove('hidden');
+        const b = $('#busyTap'); b.textContent = LG() === 'bg' ? 'Натиснете за старт' : 'Tap to start'; b.classList.remove('hidden');
         b.onclick = () => { b.classList.add('hidden'); Promise.resolve(fn()).then(res, rej); };
       }),
     });
@@ -366,8 +366,7 @@ async function exportDiagnostics() {
   if (!data.live && !data.imports.length) return toast('Nothing recorded yet: use the camera or import a video first.', 4000);
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const file = new File([blob], `swing-tracking-${dayKey()}.json`, { type: 'application/json' });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) navigator.share({ files: [file], title: 'Swing tracking data' }).catch(() => {});
-  else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); }
+  shareFileWithTap(file, blob);
 }
 
 // ---------------- library ----------------
@@ -890,7 +889,20 @@ $('#setLang').addEventListener('change', () => {
 bind('#setHand', 'hand'); bind('#setVoiceOn', 'voiceOn', v => v === '1'); bind('#setCue', 'cue'); bind('#setVoice', 'voiceName');
 bind('#setRate', 'rate', Number); bind('#setCamera', 'camera'); bind('#setFps', 'fps', Number); bind('#setQuality', 'quality'); bind('#setModel', 'model');
 $('#setVoice').addEventListener('change', () => { unlockVoice(); speak(say(LG(), 'voiceTest'), { interrupt: true, force: true }); });
-$('#btnExportAll').onclick = async () => {
+// iPhone only opens the share menu straight after a tap, so: prepare first, then a "Send" tap.
+function shareFileWithTap(file, blob) {
+  const bg = LG() === 'bg';
+  busy(bg ? `Готово: ${fmtBytes(blob.size)}. Натиснете „Изпрати“ и изберете Claude.` : `Ready: ${fmtBytes(blob.size)}. Tap Send, then choose Claude.`, null, () => { unbusy(); $('#busyTap').classList.add('hidden'); });
+  const b = $('#busyTap'); b.textContent = bg ? '📤 Изпрати' : '📤 Send'; b.classList.remove('hidden');
+  b.onclick = () => {
+    b.classList.add('hidden'); unbusy();
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: file.name }).catch(e => { if (e.name !== 'AbortError') download(); });
+    } else download();
+  };
+  function download() { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); toast(bg ? 'Файлът е изтеглен. Прикачете го в Claude.' : 'File downloaded. Attach it in Claude.', 4000); }
+}
+async function sendAllToClaude() {
   const all = await store.listSwings();
   if (!all.length) return toast('No swings yet');
   busy('Preparing your swings for Claude…');
@@ -900,10 +912,10 @@ $('#btnExportAll').onclick = async () => {
     swings: all.map(({ frames, ...r }) => ({ ...r, frames: frames.map(f => ({ t: r3(f.t), lm: f.lm.map(r3) })) })) };
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const file = new File([blob], `all-swings-${dayKey()}.json`, { type: 'application/json' });
-  unbusy();
-  if (navigator.canShare && navigator.canShare({ files: [file] })) navigator.share({ files: [file], title: 'My swings' }).catch(() => {});
-  else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); }
-};
+  shareFileWithTap(file, blob);
+}
+$('#btnExportAll').onclick = sendAllToClaude;
+$('#libSend').onclick = sendAllToClaude;
 $('#btnExport').onclick = async () => {
   const all = await store.listSwings();
   const data = all.map(({ frames, ...r }) => r);

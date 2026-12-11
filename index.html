@@ -60,6 +60,7 @@
   <!-- LIBRARY -->
   <section id="tab-library" class="tab">
     <div class="section-head"><h2 data-t="hLibrary">Swing library</h2><span id="libStats" class="muted"></span></div>
+    <button class="btn primary wide lib-send" id="libSend" data-t="sendAll">📤 Send all my swings to Claude</button>
     <div class="filters" id="libFilters">
       <button class="chip active" data-f="all">All</button>
       <button class="chip" data-f="face-on">Face-on</button>
@@ -193,7 +194,7 @@
     </div>
     <div class="card">
       <div id="storageInfo" class="muted"></div>
-      <button class="btn secondary wide" id="btnExportAll">Send all my swings to Claude (tracking data)</button>
+      <button class="btn secondary wide" id="btnExportAll" data-t="sendAll">📤 Send all my swings to Claude</button>
       <button class="btn secondary wide" id="btnExport">Export swing results (small JSON)</button>
       <button class="btn danger wide" id="btnClear">Delete all swings</button>
     </div>
