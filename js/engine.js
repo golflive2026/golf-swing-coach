@@ -134,22 +134,35 @@ export function segment(S, topGuess, ts = 1) {
   let k1 = -1;
   for (let k = top - 1; k >= 0 && t[top] - t[k] <= 3 * ts; k--) if (h[k] < lowZone) { k1 = k; break; }
   if (k1 < 0) return null;
-  // address = stillest frame in the low run within 1.5 s before k1 (latest if tied)
-  let address = k1, best = Infinity;
-  for (let k = k1; k >= 0 && t[k1] - t[k] <= 1.5 * ts && h[k] < lowZone; k--) {
-    if (spd[k] < best - 0.15 / ts) { best = spd[k]; address = k; }
-  }
-  // reference hand position at address: median over ~0.2 s
-  const ref = [];
-  for (let k = address; k >= 0 && t[address] - t[k] <= 0.2 * ts; k--) ref.push(hands[k]);
-  const A = { x: median(ref.map(p => p.x)), y: median(ref.map(p => p.y)) };
+  // address reference = median hand position over the stillest frames of the low run
+  const lowRun = [];
+  for (let k = k1; k >= 0 && t[k1] - t[k] <= 1.5 * ts && h[k] < lowZone; k--) lowRun.push(k);
+  const spdCut = median(lowRun.map(k => spd[k])) * 1.1;
+  const still = lowRun.filter(k => spd[k] <= spdCut);
+  const A = { x: median(still.map(k => hands[k].x)), y: median(still.map(k => hands[k].y)) };
+  // takeaway = last moment the hands were still at the address position before leaving for good
   let takeaway = -1;
-  for (let k = address + 1; k <= top; k++) if (dist(hands[k], A) / T > 0.08) { takeaway = Math.max(address, k - 1); break; }
+  for (let k = top - 1; k >= 0 && t[top] - t[k] <= 3 * ts; k--) if (dist(hands[k], A) / T < 0.1) { takeaway = k; break; }
   if (takeaway < 0) return null;
+  let address = takeaway;
+  for (let k = takeaway; k >= 0 && t[takeaway] - t[k] <= 0.5 * ts; k--) if (spd[k] <= spdCut && dist(hands[k], A) / T < 0.1) { address = k; if (t[takeaway] - t[k] >= 0.15 * ts) break; }
   for (let k = takeaway; k < n && t[k] <= t[topGuess] + 0.3 * ts; k++) if (h[k] > h[top]) top = k;
-  { // on a plateau take the earliest frame that is (almost) at the max
-    const tol = 0.02 * (h[top] - lowB);
-    for (let k = takeaway; k < top; k++) if (h[k] >= h[top] - tol) { top = k; break; }
+  // The top = where the downswing starts: the last slow frame on the high plateau before the
+  // hands accelerate down (the club is still setting while the hands hover, so this matches the
+  // club's top better than the hands' highest point). Hover time is reported as "pause at top".
+  let topArrive = top;
+  {
+    const hi = h[top] - 0.15 * (h[top] - lowB);
+    let a = top, b = top;
+    while (a > takeaway && h[a - 1] >= hi) a--;
+    while (b < n - 1 && h[b + 1] >= hi) b++;
+    let peak = 0, minS = Infinity;
+    for (let k = b; k < n && t[k] - t[b] <= 1.0 * ts; k++) peak = Math.max(peak, spd[k]);
+    for (let k = a; k <= b; k++) minS = Math.min(minS, spd[k]);
+    const thr = Math.max(2 * minS, 0.15 * peak);
+    let last = -1, first = -1;
+    for (let k = a; k <= b; k++) if (spd[k] <= thr) { if (first < 0) first = k; last = k; }
+    if (last >= 0) { top = last; topArrive = first; }
   }
   if (t[top] - t[k1] > 1.5 * ts) return null; // hands sat high for long: a held finish, not a backswing
   const hA = h[address];
@@ -195,6 +208,7 @@ export function segment(S, topGuess, ts = 1) {
   const downswing = (times.impact - times.top) / ts;
   if (downswing <= 0.06 || downswing > 0.8 || backswing < 0.2 || backswing > 3.5) return null;
   if (downswing > backswing * 1.1) return null; // fast-up / slow-down = follow-through, not a swing
+  times.topArrive = t[topArrive];
   return { ...pos, impactLow, ts, times };
 }
 
@@ -225,7 +239,11 @@ export function analyze(frames, ar, seg, { hand = 'R' } = {}) {
   m.backswingTime = (seg.times.top - seg.times.takeaway) / seg.ts;
   m.downswingTime = (seg.times.impact - seg.times.top) / seg.ts;
   m.tempo = m.backswingTime / m.downswingTime;
-  m.backswingLength = h[top] - h[a];
+  let hi = top; // highest hand point of the backswing
+  for (let k = seg.takeaway; k <= top; k++) if (h[k] > h[hi]) hi = k;
+  const HI = mids(hi);
+  m.backswingLength = (HI.sh.y - HI.hands.y) / T; // hands above shoulder line at the top
+  if (seg.times.topArrive != null) m.pauseTop = (seg.times.top - seg.times.topArrive) / seg.ts;
 
   if (view === 'face-on') {
     const SW = swA || T * 0.8;
@@ -238,7 +256,6 @@ export function analyze(frames, ar, seg, { hand = 'R' } = {}) {
     m.shoulderTurn = Math.acos(clamp(shW(top) / shW(a), 0, 1)) * DEG;
     m.hipTurn = Math.acos(clamp(hpW(top) / (hpW(a) || 1e-6), 0, 1)) * DEG;
     m.xFactor = m.shoulderTurn - m.hipTurn;
-    m.leadArmTop = angle(P(top, lead.s), P(top, lead.e), P(top, lead.w));
     m.hipShiftImpact = (I.hp.x - A.hp.x) * dir / SW;
     m.headImpact = (I.nose.x - A.nose.x) * dir / SW;
     m.headHeightImpact = (I.nose.y - A.nose.y) / T; // + = moved down
@@ -264,29 +281,29 @@ export function analyze(frames, ar, seg, { hand = 'R' } = {}) {
 
 // ---------- metric meta: label, unit, ideal range ----------
 export const METRICS = {
-  tempo: { label: 'Tempo (back : down)', unit: ':1', ideal: [2.7, 3.3], dp: 1 },
+  tempo: { label: 'Tempo (back : down)', unit: ':1', ideal: [2.7, 3.6], dp: 1 },
   backswingTime: { label: 'Backswing time', unit: 's', ideal: [0.7, 1.0], dp: 2 },
   downswingTime: { label: 'Downswing time', unit: 's', ideal: [0.22, 0.35], dp: 2 },
-  backswingLength: { label: 'Backswing length (hand rise)', unit: 'torso', ideal: [1.7, 2.6], dp: 2 },
+  backswingLength: { label: 'Hands above shoulders at top', unit: 'torso', ideal: [0.3, 1.0], dp: 2 },
+  pauseTop: { label: 'Pause at the top', unit: 's', ideal: [0.0, 0.25], dp: 2 },
   stanceWidth: { label: 'Stance width', unit: '× shoulders', ideal: [0.9, 1.4], dp: 2 },
   headSwayTop: { label: 'Head move at top', unit: '× shoulders', ideal: [-0.15, 0.1], dp: 2 },
   hipSwayTop: { label: 'Hip sway at top', unit: '× shoulders', ideal: [-0.15, 0.08], dp: 2 },
-  shoulderTurn: { label: 'Shoulder turn (est.)', unit: '°', ideal: [80, 110], dp: 0 },
-  hipTurn: { label: 'Hip turn (est.)', unit: '°', ideal: [35, 55], dp: 0 },
-  xFactor: { label: 'X-factor (est.)', unit: '°', ideal: [30, 60], dp: 0 },
-  leadArmTop: { label: 'Lead arm at top', unit: '°', ideal: [155, 180], dp: 0 },
+  shoulderTurn: { label: 'Shoulder turn (est., 2D)', unit: '°', ideal: [60, 100], dp: 0 },
+  hipTurn: { label: 'Hip turn (est., 2D)', unit: '°', ideal: [25, 55], dp: 0 },
+  xFactor: { label: 'X-factor (est., 2D)', unit: '°', ideal: [15, 60], dp: 0 },
   hipShiftImpact: { label: 'Hip shift to target at impact', unit: '× shoulders', ideal: [0.1, 0.4], dp: 2 },
   headImpact: { label: 'Head at impact (+ = ahead)', unit: '× shoulders', ideal: [-0.3, 0.1], dp: 2 },
   headHeightImpact: { label: 'Head drop at impact', unit: 'torso', ideal: [-0.08, 0.1], dp: 2 },
   finishBalance: { label: 'Finish over lead foot', unit: '× shoulders', ideal: [-0.2, 0.3], dp: 2 },
-  spineAddress: { label: 'Spine tilt at address', unit: '°', ideal: [28, 45], dp: 0 },
+  spineAddress: { label: 'Spine tilt at address', unit: '°', ideal: [24, 45], dp: 0 },
   spineImpact: { label: 'Spine tilt at impact', unit: '°', ideal: [25, 45], dp: 0 },
   postureLoss: { label: 'Posture lost (stood up)', unit: '°', ideal: [-5, 6], dp: 0 },
   handsReach: { label: 'Hands vs shoulders (reach)', unit: 'torso', ideal: [-0.05, 0.22], dp: 2 },
   kneeFlex: { label: 'Knee angle at address', unit: '°', ideal: [145, 166], dp: 0 },
   trailKneeTop: { label: 'Trail knee at top', unit: '°', ideal: [140, 170], dp: 0 },
   hipsTowardBall: { label: 'Hips toward ball at impact', unit: 'torso', ideal: [-0.1, 0.07], dp: 2 },
-  handsOutImpact: { label: 'Hands out toward ball', unit: 'torso', ideal: [-0.1, 0.1], dp: 2 },
+  handsOutImpact: { label: 'Hands out toward ball', unit: 'torso', ideal: [-0.1, 0.18], dp: 2 },
   headTowardBall: { label: 'Head toward ball at impact', unit: 'torso', ideal: [-0.1, 0.08], dp: 2 },
   headHeightTop: { label: 'Head drop at top', unit: 'torso', ideal: [-0.08, 0.1], dp: 2 },
 };

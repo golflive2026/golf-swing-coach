@@ -1,5 +1,5 @@
 // Service worker: offline app shell + cached AI model.
-const VERSION = 'gsc-v2';
+const VERSION = 'gsc-v3';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/engine.js', 'js/faults.js', 'js/live.js', 'js/recorder.js',
   'js/store.js', 'js/draw.js', 'js/voice.js', 'js/charts.js', 'js/media.js', 'js/pose.js', 'manifest.webmanifest', 'icons/icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

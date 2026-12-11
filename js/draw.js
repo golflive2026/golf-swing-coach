@@ -50,11 +50,11 @@ export function drawRefs(ctx, lm, w, h, view) {
 // Landmarks to highlight for a fault id.
 export const FAULT_PARTS = {
   sway: [23, 24, 0], reverse_pivot: [23, 24, 0], restricted_turn: [11, 12], restricted_hips: [23, 24],
-  short_backswing: [15, 16, 13, 14], bent_lead_arm: [13, 15], early_extension: [23, 24, 11, 12],
+  short_backswing: [15, 16, 13, 14], early_extension: [23, 24, 11, 12],
   hands_out: [15, 16, 13, 14], head_toward_ball: [0], stand_up: [11, 12, 23, 24], head_dip: [0], head_lift: [0],
   hanging_back: [23, 24], lunging: [0], poor_finish: [23, 24, 27, 28], too_close: [15, 16], too_far: [15, 16],
   locked_knees: [25, 26], too_upright: [11, 12, 23, 24], too_bent: [11, 12, 23, 24],
-  stance_narrow: [27, 28], stance_wide: [27, 28], rushed_transition: [15, 16], rushed_backswing: [15, 16],
+  stance_narrow: [27, 28], stance_wide: [27, 28], rushed_transition: [15, 16], stop_start: [15, 16], rushed_backswing: [15, 16],
 };
 
 export function nearestFrame(frames, t) {

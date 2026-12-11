@@ -27,6 +27,8 @@ export class AutoCapture {
   push(t, lm) {
     if (!lm) {
       if (this.lostSince == null) this.lostSince = t;
+      // golfer walked out / tracking lost right after the swing: save what we have
+      if (this.state === 'rec' && t - this.lostSince > 0.4 && this._check(t, true)) return this.state;
       if (this.state === 'rec' && t - this.lostSince > 3) this._cancel(t);
       if (this.state === 'idle') this._status('frame');
       return this.state;
@@ -58,20 +60,7 @@ export class AutoCapture {
     this.frames.push({ t, lm });
     if (h < this.addrH + 0.3 && this._still(T)) this.addrH = this.addrH * 0.8 + h * 0.2;
     this._status(h > this.addrH + 0.8 ? 'swing' : 'armed');
-    if (t - this.lastCheck >= 0.35) {
-      this.lastCheck = t;
-      const sw = findSwings(this.frames, ar, { ts: 1 });
-      if (sw.length) {
-        const s = sw[0];
-        if (t - this.frames[s.finish].t >= 0.8) {
-          const frames = this.frames;
-          this.state = 'idle'; this.frames = []; this.hist = []; this.cooldownUntil = t + 0.5;
-          this._status('saving');
-          this.onComplete && this.onComplete(t, frames, s);
-          return this.state;
-        }
-      }
-    }
+    if (this._check(t, false)) return this.state;
     const age = t - this.armT;
     if (age > this.maxClip) {
       const recentHigh = this.hist.some(p => p.h > this.addrH + 0.6);
@@ -81,6 +70,20 @@ export class AutoCapture {
       } else if (age > this.maxClip * 2) this._cancel(t);
     }
     return this.state;
+  }
+  // Run the swing finder on the clip so far; hand over a complete swing.
+  _check(t, force) {
+    if (t - this.lastCheck < 0.35 || this.frames.length < 8) return false;
+    this.lastCheck = t;
+    const sw = findSwings(this.frames, this.ar, { ts: 1 });
+    if (!sw.length) return false;
+    const s = sw[0];
+    if (!force && t - this.frames[s.finish].t < 0.8) return false;
+    const frames = this.frames;
+    this.state = 'idle'; this.frames = []; this.hist = []; this.cooldownUntil = t + 0.5;
+    this._status('saving');
+    this.onComplete && this.onComplete(t, frames, s);
+    return true;
   }
   _cancel(t) {
     this.state = 'idle'; this.frames = []; this.hist = []; this.cooldownUntil = t + 0.3;

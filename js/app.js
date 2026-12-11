@@ -18,14 +18,14 @@ const scoreClass = s => s >= 80 ? 'good' : s >= 60 ? 'warn' : 'bad';
 const viewShort = v => v === 'face-on' ? 'FACE-ON' : 'DTL';
 // which position best shows each fault
 const FAULT_PHASE = {
-  sway: 'top', reverse_pivot: 'top', restricted_turn: 'top', restricted_hips: 'top', short_backswing: 'top', bent_lead_arm: 'top',
+  sway: 'top', reverse_pivot: 'top', restricted_turn: 'top', restricted_hips: 'top', short_backswing: 'top',
   early_extension: 'impact', hands_out: 'impact', head_toward_ball: 'impact', stand_up: 'impact', head_dip: 'impact', head_lift: 'impact',
-  hanging_back: 'impact', lunging: 'impact', poor_finish: 'finish', rushed_transition: 'top', rushed_backswing: 'halfBack',
+  hanging_back: 'impact', lunging: 'impact', poor_finish: 'finish', rushed_transition: 'top', stop_start: 'top', rushed_backswing: 'halfBack',
   too_close: 'address', too_far: 'address', locked_knees: 'address', too_upright: 'address', too_bent: 'address', stance_narrow: 'address', stance_wide: 'address',
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '1.1';
+const APP_VERSION = '1.2';
 const DEFAULTS = { hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 1, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
 const saveSettings = () => { localStorage.setItem('gsc-settings', JSON.stringify(settings)); configureVoice({ on: settings.voiceOn, rate: settings.rate, voiceName: settings.voiceName }); };
@@ -304,7 +304,7 @@ async function importOne(file, p, label, state, cancel) {
     busy(`${label}finding swings…`, 0, cancel);
     host.classList.remove('hidden');
     scan = await scanVideo(file, p, {
-      host,
+      host, cancelled: () => state.cancelled,
       onVideo: v => { state.video = v; ov.width = v.videoWidth; ov.height = v.videoHeight; host.style.width = `min(100%, ${(42 * v.videoWidth / v.videoHeight).toFixed(1)}vh)`; },
       onProgress: pr => busy(`${label}finding swings… ${Math.round(pr * 100)}%`, pr, cancel),
       onFrame: lm => { octx.clearRect(0, 0, ov.width, ov.height); if (lm) drawSkeleton(octx, lm, ov.width, ov.height, { width: Math.max(3, ov.width / 200) }); },
@@ -319,15 +319,17 @@ async function importOne(file, p, label, state, cancel) {
       busy(`${label}cutting swing ${i + 1} of ${scan.swings.length}…`, (i + 0.5) / scan.swings.length, cancel);
       const start = Math.max(0, scan.frames[sw.address].t - 0.6 * ts);
       const end = Math.min(scan.duration, scan.frames[sw.finish].t + 0.8 * ts);
-      const clip = await cutClip(v, start, end, p, {
+      const clip = await cutClip(v, start, end, {
         quality: settings.quality,
-        onFrame: lm => { octx.clearRect(0, 0, ov.width, ov.height); if (lm) drawSkeleton(octx, lm, ov.width, ov.height, { width: Math.max(3, ov.width / 200), color: '#3DDC84' }); },
+        onFrame: mt => {
+          octx.clearRect(0, 0, ov.width, ov.height);
+          const f = scan.frames[nearestFrame(scan.frames, mt)];
+          if (f) drawSkeleton(octx, f.lm, ov.width, ov.height, { width: Math.max(3, ov.width / 200), color: '#3DDC84' });
+        },
       });
-      let rec = await buildSwing({ blob: clip.blob, frames: clip.frames, ar: clip.ar, ts, source: 'import' });
-      if (!rec) { // fall back to the scan-pass tracking, shifted onto the clip timeline
-        const fr = scan.frames.filter(f => f.t >= start && f.t <= end).map(f => ({ t: +(f.t - start).toFixed(4), lm: f.lm }));
-        rec = await buildSwing({ blob: clip.blob, frames: fr, ar: clip.ar, ts, source: 'import' });
-      }
+      // analysis uses the dense frame-by-frame scan tracking, shifted onto the clip timeline
+      const fr = scan.frames.filter(f => f.t >= start - 0.05 && f.t <= end + 0.05).map(f => ({ t: +(f.t - start + clip.offset).toFixed(4), lm: f.lm }));
+      const rec = await buildSwing({ blob: clip.blob, frames: fr, ar: scan.ar, ts, source: 'import' });
       if (rec) r.saved++;
     }
   } catch (err) {

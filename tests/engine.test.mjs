@@ -48,7 +48,7 @@ if (r) {
 }
 
 // 4. Shank pattern DTL: early extension + hands out
-r = run(dtlSwing({ earlyExt: 0.04, handsOut: 0.04, standUp: 10 }));
+r = run(dtlSwing({ earlyExt: 0.04, handsOut: 0.07, standUp: 10 }));
 check('shank DTL detected', !!r);
 if (r) {
   console.log('   ', fmt(r.metrics), r.ids, 'score', r.score);

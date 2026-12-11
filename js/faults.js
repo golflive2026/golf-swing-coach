@@ -50,7 +50,7 @@ export const FAULTS = [
   },
   {
     id: 'too_upright', title: 'Standing too upright', area: 'Setup', priority: 2, view: 'down-the-line',
-    severity: m => ramp(-(m.spineAddress ?? NaN), -26, -18),
+    severity: m => ramp(-(m.spineAddress ?? NaN), -20, -12),
     cue: 'Hinge from the hips. Chest over the ball.',
     why: 'Without enough forward tilt the arms have nowhere to go, so the swing gets flat and around your body. The body then lunges to find the ball.',
     steps: [
@@ -116,7 +116,7 @@ export const FAULTS = [
   },
   {
     id: 'restricted_turn', title: 'Restricted shoulder turn (the locked feeling)', area: 'Backswing', priority: 3, view: 'face-on',
-    severity: m => ramp(-(m.shoulderTurn ?? NaN), -72, -50),
+    severity: m => ramp(-(m.shoulderTurn ?? NaN), -55, -30),
     cue: 'Turn your back to the target.',
     why: 'Your shoulders stop turning early, so the arms try to finish the backswing alone. You feel locked and short, and you rush from the top to make up for it.',
     steps: [
@@ -129,7 +129,7 @@ export const FAULTS = [
   },
   {
     id: 'restricted_hips', title: 'Hips not turning', area: 'Backswing', priority: 3, view: 'face-on',
-    severity: m => ramp(-(m.hipTurn ?? NaN), -25, -12),
+    severity: m => ramp(-(m.hipTurn ?? NaN), -20, -8),
     cue: 'Let the hips turn. Trail pocket goes back.',
     why: 'Locked hips cap how far your shoulders can turn. That causes the stiff, locked feeling and a short swing.',
     steps: [
@@ -141,7 +141,7 @@ export const FAULTS = [
   },
   {
     id: 'short_backswing', title: "You don't finish your backswing", area: 'Backswing', priority: 3, view: 'any',
-    severity: m => ramp(-(m.backswingLength ?? NaN), -1.6, -1.2),
+    severity: m => ramp(-(m.backswingLength ?? NaN), -0.2, 0.15),
     cue: 'Finish the backswing. Pause at the top.',
     why: 'Your hands stop low, so the swing is cut short. The downswing starts before the coil is complete, and that leads straight to rushing.',
     steps: [
@@ -150,14 +150,6 @@ export const FAULTS = [
       'Count one-two on the way back and only start down on three.',
     ],
     drill: 'Pump drill: swing to the top, stop and hold for one second, then hit. Five balls in a row.',
-  },
-  {
-    id: 'bent_lead_arm', title: 'Lead arm collapses at the top', area: 'Backswing', priority: 4, view: 'face-on',
-    severity: m => ramp(-(m.leadArmTop ?? NaN), -145, -120),
-    cue: 'Wide lead arm. Push the hands away.',
-    why: 'Your lead elbow folds at the top, so the arc gets narrow and inconsistent.',
-    steps: ['Feel your hands go away from your head in the backswing.', 'A slightly shorter backswing with a straighter arm beats a long, bent one.'],
-    drill: 'Lead-arm-only swings: half swings with only the lead hand on the club, arm comfortably straight.',
   },
   {
     id: 'rushed_backswing', title: 'Rushing the backswing', area: 'Tempo', priority: 4, view: 'any',
@@ -181,6 +173,19 @@ export const FAULTS = [
     drill: 'Pause-at-top drill: swing to the top, hold one full second, then swing through. Do this for ten balls, then ten normal swings with the same rhythm.',
   },
 
+  {
+    id: 'stop_start', title: 'Stop-start rhythm: slow back, pause, then hit from the top', area: 'Tempo', priority: 4, view: 'any',
+    severity: m => Math.max(ramp(m.tempo, 4.3, 6.5), ramp(m.pauseTop, 0.35, 0.7)),
+    cue: 'One smooth motion. Back and through, no stop at the top.',
+    why: 'Your backswing is slow and the hands stop at the top, then the downswing is fired very fast. That makes the change of direction a jerk with the hands and arms, which feels rushed, throws the club out, and leaves the body behind. Good rhythm is about three counts back to one count down, in one flowing motion.',
+    steps: [
+      'Swing back a little more freely. Do not draw it back in slow motion.',
+      'Let the club change direction while it is still finishing going back. There is no full stop at the top.',
+      'Start down with a small shift of pressure into your lead foot, then let the arms fall.',
+      'Keep your grip pressure light so the club can flow.',
+    ],
+    drill: 'Continuous swings: make three swings back and through without stopping, brushing the grass, then hit a ball with the same rhythm. Or hum a steady "one, two, three ... four".',
+  },
   // ---------------- DOWNSWING / IMPACT (shank chain) ----------------
   {
     id: 'early_extension', title: 'Early extension: hips move toward the ball', area: 'Downswing', priority: 1.5, view: 'down-the-line',
@@ -198,7 +203,7 @@ export const FAULTS = [
   },
   {
     id: 'hands_out', title: 'Hands thrown out toward the ball', area: 'Downswing', priority: 1.5, view: 'down-the-line',
-    severity: m => ramp(m.handsOutImpact, 0.1, 0.25),
+    severity: m => ramp(m.handsOutImpact, 0.2, 0.4),
     shank: true,
     cue: 'Hands stay close. Swing them past your trail pocket.',
     why: 'At impact your hands are further from your body than at address. The club moves out toward the ball, so the hosel hits it. This is the direct mechanism of a shank.',
