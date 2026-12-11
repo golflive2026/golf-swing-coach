@@ -1,3 +1,15 @@
 # Golf Swing Coach
 
 Auto-capture swing analyzer and voice coach. Work in progress.
+
+## 🎯 Putting coach (v2.0)
+
+A Putting tab with the same flow as the swing: capture → measure → faults → plain-language voice coach (EN/BG).
+
+- **Face-on (no accessories)**: body tracking. Measures rhythm (back : through), time to impact, stroke length, through/back ratio, speed at impact (deceleration), head movement and lift, shoulders vs hands, hip sway. Live auto-capture or Import.
+- **Overhead (tripod / overhead arm)**: pixel tracking with no AI model. Finds the ball (scale from 42.67 mm), the putter head and the stroke line. Measures rhythm, stroke length in cm, acceleration, path, ball start direction vs the stroke, ball speed, and roll distance from the green speed (Stimp). Works on live camera, iPhone Slo-Mo (speed found by itself) and **exported videos from other apps such as PuttrLab** (Import).
+- **Face angle**: print `marker.html` (ArUco 4×4, id 7) and tape it on top of the putter head. Sub-pixel edge fitting reads the face rotation from address to impact. Use Slo-Mo (≥120 fps) for exact values.
+- **Session**: distance chips, result buttons (In / Short / Long / Left / Right), make %, rhythm consistency, the most common fault + drill, 🎵 metronome (3 beeps: start, top, ball), send new putts to Claude.
+
+Code: `js/putt-engine.js` (face-on), `js/topdown.js` (overhead + stream + marker face), `js/marker.js`, `js/putt-coach.js` (faults, texts), `js/live-putt.js`, `js/putt-app.js` (UI). Tests: `node tests/putt.test.mjs`, `tests/overhead.test.mjs`, `tests/marker.test.mjs`.
+Vendored: js-aruco2 (MIT) and the OpenCV ArUco 4×4 dictionary (BSD), see `vendor/aruco/LICENSE.txt`.

@@ -1,0 +1,407 @@
+// Overhead (top-down) putting tracker: works on plain video pixels, so it reads our own overhead
+// camera and exported videos from other apps (e.g. PuttrLab). Pure functions on grayscale frames
+// (Uint8Array, w x h) so it can be tested in Node.
+//  - ball: bright round blob in the first frame -> position, radius -> scale (ball = 42.67 mm)
+//  - putter head: frame-to-frame motion near the ball line (no background ghost)
+//  - impact: the ball starts to move; ball start line + speed from the following frames
+//  - optional printed marker (face angle) is added by the browser wrapper (marker.js)
+
+export const BALL_MM = 42.67;
+
+function components(mask, w, h, minArea = 4) {
+  const lab = new Int32Array(w * h).fill(-1), comps = [];
+  const qx = new Int32Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    if (!mask[i] || lab[i] >= 0) continue;
+    let head = 0, tail = 0; qx[tail++] = i; lab[i] = comps.length;
+    let n = 0, sx = 0, sy = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
+    while (head < tail) {
+      const p = qx[head++], x = p % w, y = (p / w) | 0;
+      n++; sx += x; sy += y; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      const nb = [p - 1, p + 1, p - w, p + w];
+      for (const q of nb) {
+        if (q < 0 || q >= w * h || lab[q] >= 0 || !mask[q]) continue;
+        if ((q === p - 1 && x === 0) || (q === p + 1 && x === w - 1)) continue;
+        lab[q] = comps.length; qx[tail++] = q;
+      }
+    }
+    if (n >= minArea) comps.push({ n, cx: sx / n, cy: sy / n, x0, x1, y0, y1 });
+    else comps.push(null);
+  }
+  return comps.filter(Boolean);
+}
+
+// Bright, round blob = golf ball. Returns {x, y, r} in pixels or null.
+export function findBall(gray, w, h, near = null) {
+  let sum = 0, sum2 = 0;
+  for (let i = 0; i < gray.length; i++) { sum += gray[i]; sum2 += gray[i] * gray[i]; }
+  const mean = sum / gray.length, sd = Math.sqrt(Math.max(0, sum2 / gray.length - mean * mean));
+  const thr = Math.max(165, Math.min(245, mean + 2.0 * sd));
+  const mask = new Uint8Array(w * h);
+  for (let i = 0; i < gray.length; i++) mask[i] = gray[i] >= thr ? 1 : 0;
+  let best = null, bestScore = -Infinity;
+  for (const c of components(mask, w, h, 5)) {
+    const bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1;
+    const aspect = Math.min(bw, bh) / Math.max(bw, bh);
+    const fill = c.n / (Math.PI * (Math.max(bw, bh) / 2) ** 2);
+    if (aspect < 0.6 || fill < 0.5 || fill > 1.3) continue;
+    if (Math.max(bw, bh) > Math.min(w, h) * 0.25) continue; // too big to be a ball
+    // round, not square: bright at 0.7 r in every direction, not bright at 1.2 r (a square's corners are)
+    const rr = Math.sqrt(c.n / Math.PI); let inside = 0, outside = 0;
+    for (let j = 0; j < 16; j++) {
+      const a = j * Math.PI / 8, ca = Math.cos(a), sa = Math.sin(a);
+      const xi = Math.round(c.cx + ca * rr * 0.7), yi = Math.round(c.cy + sa * rr * 0.7), xo = Math.round(c.cx + ca * (rr * 1.2 + 0.8)), yo = Math.round(c.cy + sa * (rr * 1.2 + 0.8));
+      if (xi >= 0 && yi >= 0 && xi < w && yi < h && mask[yi * w + xi]) inside++;
+      if (xo < 0 || yo < 0 || xo >= w || yo >= h || !mask[yo * w + xo]) outside++;
+    }
+    if (inside < 14 || outside < 14) continue;
+    let score = aspect + Math.min(1, fill) + Math.log(c.n) * 0.3;
+    if (near) score -= Math.hypot(c.cx - near.x, c.cy - near.y) / (near.r * 4);
+    if (score > bestScore) { bestScore = score; best = { x: c.cx, y: c.cy, r: Math.sqrt(c.n / Math.PI), n: c.n }; }
+  }
+  return best;
+}
+
+const median = a => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
+
+// frames: [{t, gray}] all w x h. Returns tracking + putt segmentation + metrics.
+export function analyzeOverhead(frames, w, h, { ts = 1, hand = 'R', stimp = 10, marker = null } = {}) {
+  const n = frames.length;
+  if (n < 8) return { ok: false, reason: 'too few frames' };
+  const ball = findBall(frames[0].gray, w, h);
+  const r = ball ? ball.r : Math.min(w, h) / 40;
+  const cx0 = ball ? ball.x : w / 2, cy0 = ball ? ball.y : h / 2;
+  const R = Math.min(Math.max(w, h), r * 30); // region of interest around the ball
+  const thr = 28;
+  const t = frames.map(f => f.t);
+  // compare with a frame ~1/60 s of real time earlier (slow-motion files have tiny steps)
+  const realDt = median(t.slice(1).map((x, i) => (x - t[i]) / ts)) || 1 / 30;
+  const L = Math.max(1, Math.round(1 / 60 / realDt));
+  const tc = t; // head positions come from single frames (background difference)
+  const xa = Math.max(0, Math.floor(cx0 - R)), xb = Math.min(w - 1, Math.ceil(cx0 + R));
+  const ya = Math.max(0, Math.floor(cy0 - R)), yb = Math.min(h - 1, Math.ceil(cy0 + R));
+  // 1) impact = the ball leaves its rest position. Compare the ball area with the first frame,
+  // then follow the ball and project its path back to distance 0 (exact impact time, any frame rate).
+  let impactK = -1, impactT = NaN;
+  const ballAt = new Array(n).fill(null), track = [];
+  if (ball) {
+    const ref = frames[0].gray, rr = r * 0.6;
+    let k1 = -1;
+    for (let k = 1; k < n && k1 < 0; k++) {
+      const a = frames[k].gray; let bd = 0, bn = 0;
+      for (let y = Math.floor(cy0 - rr); y <= cy0 + rr; y++) for (let x = Math.floor(cx0 - rr); x <= cx0 + rr; x++) {
+        if (x < 0 || y < 0 || x >= w || y >= h) continue; const i = y * w + x; bd += Math.abs(a[i] - ref[i]); bn++;
+      }
+      if (bn && bd / bn > 40) k1 = k;
+    }
+    if (k1 > 0) {
+      let last = { x: cx0, y: cy0, r };
+      for (let k = k1; k < n && t[k] - t[k1] <= 0.7 * ts; k++) {
+        const b2 = findBall(frames[k].gray, w, h, last);
+        if (!b2 || Math.hypot(b2.x - last.x, b2.y - last.y) > r * 12) continue;
+        last = { ...b2, r }; ballAt[k] = last; track.push({ t: t[k], x: b2.x, y: b2.y });
+      }
+      const pts = track.map(p => ({ t: p.t, d: Math.hypot(p.x - cx0, p.y - cy0) })).filter(p => p.d > r * 0.4 && p.d < r * 15).slice(0, 6);
+      let T0 = NaN;
+      if (pts.length >= 2) { // least squares d = v (t - T0)
+        const mt = pts.reduce((q, p) => q + p.t, 0) / pts.length, md = pts.reduce((q, p) => q + p.d, 0) / pts.length;
+        let num = 0, den = 0; for (const p of pts) { num += (p.t - mt) * (p.d - md); den += (p.t - mt) ** 2; }
+        const v = den ? num / den : 0; if (v > 0) T0 = mt - md / v;
+      }
+      const lo = t[Math.max(0, k1 - 1)] - (t[k1] - t[k1 - 1]) * 2;
+      impactT = Number.isFinite(T0) ? Math.min(t[k1], Math.max(lo, T0)) : t[k1] - 0.5 * (t[k1] - t[k1 - 1]);
+      impactK = t.findIndex(x => x >= impactT); if (impactK < 1) impactK = k1;
+    }
+  }
+  const nearBall = (x, y, k) => Math.hypot(x - cx0, y - cy0) <= r * 1.15 ||
+    (ballAt[k] && Math.hypot(x - ballAt[k].x, y - ballAt[k].y) <= r * 1.4) || (k >= L && ballAt[k - L] && Math.hypot(x - ballAt[k - L].x, y - ballAt[k - L].y) <= r * 1.4);
+  // 3) moving pixels (not the ball) per frame
+  const cnt = new Float32Array(n), mx = new Float32Array(n), my = new Float32Array(n);
+  const diffAt = k => { const a = frames[k].gray, b = frames[k - L].gray; const list = [];
+    for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) { const i = y * w + x; if (Math.abs(a[i] - b[i]) >= thr && !nearBall(x, y, k)) list.push(x, y); }
+    return list; };
+  const diffs = new Array(n).fill(null);
+  for (let k = L; k < n; k++) {
+    const d = diffs[k] = diffAt(k); let sx = 0, sy = 0; const c = d.length / 2;
+    for (let j = 0; j < d.length; j += 2) { sx += d[j]; sy += d[j + 1]; }
+    cnt[k] = c; mx[k] = c ? sx / c : NaN; my[k] = c ? sy / c : NaN;
+  }
+  const minCnt = Math.max(4, r * r * 0.15);
+  const endPre = impactK > 0 ? impactK : n;
+  // 4) stroke axis = main direction of moving centroids before impact (PCA)
+  const pts = []; for (let k = L; k < endPre; k++) if (cnt[k] >= minCnt) pts.push([mx[k], my[k]]);
+  if (pts.length < 4) return { ok: false, reason: 'no putter motion found', ball };
+  const mxm = pts.reduce((q, p) => q + p[0], 0) / pts.length, mym = pts.reduce((q, p) => q + p[1], 0) / pts.length;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const [x, y] of pts) { sxx += (x - mxm) ** 2; syy += (y - mym) ** 2; sxy += (x - mxm) * (y - mym); }
+  const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  let ax = Math.cos(ang), ay = Math.sin(ang);
+  // a rolling ball gives a cleaner first guess than the moving hands and shaft
+  const roll = track.filter(p => Math.hypot(p.x - cx0, p.y - cy0) > r * 3);
+  if (roll.length) { const l = roll[roll.length - 1], d = Math.hypot(l.x - cx0, l.y - cy0); ax = (l.x - cx0) / d; ay = (l.y - cy0) / d; }
+  // 5) putter head. Background = per-pixel median over the clip; foreground = solid putter head
+  // (a thin shaft adds only a few pixels). Head = median of foreground pixels in a band along the axis.
+  // sample only the stroke itself: before it the putter rests at address, after it at the finish,
+  // and a resting putter would become "background" and leave a ghost.
+  const firstMove = Math.max(0, cnt.findIndex((c, k) => k >= L && c >= minCnt));
+  const kb0 = firstMove, kb1 = Math.min(n - 1, Math.max(kb0 + 4, endPre + 1));
+  const step = Math.max(1, Math.floor((kb1 - kb0 + 1) / 31)), sampleK = []; for (let k = kb0; k <= kb1; k += step) sampleK.push(k);
+  const bg = new Uint8Array(w * h), col = new Uint8Array(sampleK.length);
+  for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) {
+    const i = y * w + x; for (let j = 0; j < sampleK.length; j++) col[j] = frames[sampleK[j]].gray[i];
+    col.sort(); bg[i] = col[col.length >> 1];
+  }
+  const fgs = new Array(n);
+  for (let k = 0; k < n; k++) {
+    const a = frames[k].gray, list = [];
+    for (let y = ya; y <= yb; y++) for (let x = xa; x <= xb; x++) { const i = y * w + x; if (Math.abs(a[i] - bg[i]) >= thr && !nearBall(x, y, k)) list.push(x, y); }
+    fgs[k] = list;
+  }
+  let golferSide = 0, golferN = 0;
+  const band = r * 3.2;
+  const headPass = () => {
+    const out = new Array(n).fill(null);
+    for (let k = 0; k < n; k++) {
+      const d = fgs[k], al = [], pe = [];
+      for (let j = 0; j < d.length; j += 2) {
+        const dx = d[j] - cx0, dy = d[j + 1] - cy0, perp = -dx * ay + dy * ax;
+        if (Math.abs(perp) <= band && Math.abs(dx * ax + dy * ay) <= R) { al.push(dx * ax + dy * ay); pe.push(perp); }
+      }
+      if (al.length >= minCnt) { const A = median(al), P = median(pe); out[k] = { x: cx0 + A * ax - P * ay, y: cy0 + A * ay + P * ax, n: al.length }; }
+    }
+    return out;
+  };
+  let head;
+  for (let pass = 0; pass < 8; pass++) {
+    head = headPass();
+    const hp = head.slice(0, endPre).filter(Boolean);
+    if (hp.length < 4) break;
+    const hx = hp.reduce((q, p) => q + p.x, 0) / hp.length, hy = hp.reduce((q, p) => q + p.y, 0) / hp.length;
+    let qxx = 0, qyy = 0, qxy = 0;
+    for (const p of hp) { qxx += (p.x - hx) ** 2; qyy += (p.y - hy) ** 2; qxy += (p.x - hx) * (p.y - hy); }
+    const a2 = 0.5 * Math.atan2(2 * qxy, qxx - qyy), nx = Math.cos(a2), ny = Math.sin(a2);
+    const before = Math.atan2(ay, ax);
+    if (nx * ax + ny * ay < 0) { ax = -nx; ay = -ny; } else { ax = nx; ay = ny; }
+    let dA = Math.abs(Math.atan2(ay, ax) - before); if (dA > Math.PI) dA = 2 * Math.PI - dA;
+    if (dA < 0.002) { head = headPass(); break; }
+  }
+  // moving pixels away from the line = hands and shaft -> which side the golfer stands
+  for (let k = L; k < n; k++) { const d = diffs[k]; for (let j = 0; j < d.length; j += 2) { const perp = -(d[j] - cx0) * ay + (d[j + 1] - cy0) * ax; if (Math.abs(perp) > band) { golferSide += Math.sign(perp); golferN++; } } }
+  let S = head.map(p => p ? ((p.x - cx0) * ax + (p.y - cy0) * ay) / r : NaN);
+  if (!S.some(Number.isFinite)) return { ok: false, reason: 'no putter head found', ball };
+  // orientation: the ball rolls forward (+); without a ball, the bigger excursion before impact is the backstroke (-)
+  let flip = false;
+  if (track.length >= 2) { const l = track[track.length - 1]; flip = ((l.x - cx0) * ax + (l.y - cy0) * ay) < 0; }
+  else { const pre = S.slice(firstMove, endPre).filter(Number.isFinite); const s0 = pre[0]; flip = Math.max(...pre) - s0 > s0 - Math.min(...pre); }
+  if (flip) { ax = -ax; ay = -ay; S = S.map(v => -v); }
+  // fill gaps: before the head is seen it rests at address; later gaps hold the last position
+  const firstSeen = S.findIndex(Number.isFinite);
+  for (let k = 0; k < firstSeen; k++) S[k] = S[firstSeen];
+  for (let k = 1; k < n; k++) if (!Number.isFinite(S[k])) S[k] = S[k - 1];
+  const addrList = S.slice(0, Math.max(1, firstMove)).filter(Number.isFinite);
+  const sAddr = addrList.length ? median(addrList) : S[firstMove];
+  let top = firstMove;
+  for (let k = firstMove; k < endPre; k++) if (S[k] < S[top]) top = k;
+  let a = top, b = top; const tol = 0.015 * Math.abs(S[top] - sAddr) + 0.03;
+  while (a > firstMove && S[a - 1] <= S[top] + tol) a--;
+  while (b < endPre - 1 && S[b + 1] <= S[top] + tol) b++;
+  top = Math.round((a + b) / 2);
+  const eps = Math.max(0.08, 0.015 * (sAddr - S[top]));
+  let takeaway = top; while (takeaway > 0 && S[takeaway - 1] < sAddr - eps) takeaway--;
+  takeaway = Math.max(0, takeaway - 1);
+  // interpolate the moment the head leaves address
+  const k1 = takeaway + 1, startT = (k1 < n && S[takeaway] !== S[k1]) ? tc[takeaway] + (tc[k1] - tc[takeaway]) * Math.min(1, Math.max(0, (S[takeaway] - (sAddr - eps * 0.5)) / (S[takeaway] - S[k1]))) : tc[takeaway];
+  if (!(impactK > 0)) { // no ball: impact = head passes its address position
+    let k = top + 1; while (k < n && !(S[k] >= sAddr)) k++;
+    if (k >= n) return { ok: false, reason: 'no impact found', ball };
+    impactK = k; impactT = tc[k];
+  }
+  let finish = impactK;
+  for (let k = impactK; k < n && t[k] - impactT <= 1.2 * ts; k++) if (Number.isFinite(S[k]) && S[k] > S[finish]) finish = k;
+  const m = {};
+  m.backTime = (tc[top] - startT) / ts;
+  m.fwdTime = (impactT - tc[top]) / ts;
+  m.rhythm = m.backTime / m.fwdTime;
+  m.totalTime = m.backTime + m.fwdTime;
+  const mmPerPx = ball ? BALL_MM / (2 * r) : NaN;
+  const cmPerRadius = ball ? r * mmPerPx / 10 : NaN;
+  m.strokeLen = (sAddr - S[top]) * cmPerRadius;
+  m.throughLen = (S[finish] - sAddr) * cmPerRadius;
+  m.lenRatio = (S[finish] - sAddr) / Math.max(1e-6, sAddr - S[top]);
+  // head speed (real time), smoothed over ~40 ms: fastest before impact vs just before impact
+  const real = []; for (let k = top; k < impactK; k++) if (head[k] && S[k] < sAddr - 0.3) real.push(k);
+  const W = 0.04 * ts, velAt = j => { let i = j; while (i > 0 && tc[real[j]] - tc[real[i - 1]] <= W) i--; const k0 = real[i], k1 = real[j]; return tc[k1] > tc[k0] ? (S[k1] - S[k0]) / ((tc[k1] - tc[k0]) / ts) : NaN; };
+  let peak = 0, vImp = NaN;
+  for (let j = 1; j < real.length; j++) { const v = velAt(j); if (v > peak) peak = v; }
+  if (real.length >= 2) vImp = velAt(real.length - 1);
+  if (peak > 0 && Number.isFinite(vImp)) m.accel = Math.max(0, Math.min(1.5, vImp / peak));
+  // right-hand side of the target line, seen from behind the ball. Mirrored video: golfer side tells.
+  let rx = -ay, ry = ax;
+  const expectGolfer = hand === 'R' ? 1 : -1; // in image coords, golfer on the "+perp" side for a right-hander
+  if (golferN > 20 && Math.sign(golferSide) === -expectGolfer) { rx = -rx; ry = -ry; }
+  const rightSign = (vx, vy) => -(vx * rx + vy * ry);
+  // path at impact: head direction over ~60 ms before impact, vs the stroke axis
+  const pk = real.filter(k => tc[k] >= impactT - 0.07 * ts);
+  if (pk.length >= 2) {
+    const p0 = head[pk[0]], p1 = head[pk[pk.length - 1]];
+    if (Math.hypot(p1.x - p0.x, p1.y - p0.y) > r * 0.3) { const vx = p1.x - p0.x, vy = p1.y - p0.y; m.pathAngle = Math.atan2(rightSign(vx, vy), vx * ax + vy * ay) * 180 / Math.PI; }
+  }
+  // ball start line + speed
+  if (track.length) {
+    const moved = track.filter(p => Math.hypot(p.x - cx0, p.y - cy0) > r * 1.2 && p.t - impactT <= 0.5 * ts && Math.hypot(p.x - cx0, p.y - cy0) < r * 25);
+    if (moved.length >= 2) {
+      const f = moved[0], l = moved[moved.length - 1];
+      const vx = l.x - cx0, vy = l.y - cy0;
+      m.startDir = Math.atan2(rightSign(vx, vy), vx * ax + vy * ay) * 180 / Math.PI; // vs the stroke line
+      const dpx = Math.hypot(l.x - f.x, l.y - f.y), dt = (l.t - f.t) / ts;
+      if (dt > 0) {
+        m.ballSpeed = dpx * mmPerPx / 1000 / dt;
+        const dec = 1.83 ** 2 / (2 * stimp * 0.3048); // Stimpmeter ball: 1.83 m/s rolls `stimp` feet
+        m.estDistance = m.ballSpeed ** 2 / (2 * dec);
+      }
+    }
+  }
+  if (marker && Number.isFinite(marker.address) && Number.isFinite(marker.impact)) m.faceAngle = marker.impact - marker.address;
+  for (const k of Object.keys(m)) if (!Number.isFinite(m[k])) delete m[k];
+  const seg = { takeaway, top, impact: impactK, finish, ts, times: { address: startT, takeaway: startT, top: tc[top], impact: impactT, finish: t[finish] } };
+  return { ok: true, view: 'overhead', kind: 'putt', ball: ball ? { x: cx0 / w, y: cy0 / h, r: r / w } : null, axis: { x: ax, y: ay }, right: { x: rx, y: ry },
+    head: head.map((p, k) => p ? { t: tc[k], x: p.x / w, y: p.y / h } : null).filter(Boolean), headPx: head.map(p => p ? [p.x, p.y] : null), r, ballTrack: track.map(p => ({ t: p.t, x: p.x / w, y: p.y / h })), seg, metrics: m, scale: { mmPerPx, w, h } };
+}
+
+// Several putts in one long overhead video: split on quiet periods, analyse each part.
+export function findOverheadPutts(frames, w, h, opts = {}) {
+  const n = frames.length, out = [];
+  if (n < 10) return out;
+  // motion energy per frame over the whole image (cheap)
+  const e = new Float32Array(n);
+  for (let k = 1; k < n; k++) {
+    const a = frames[k].gray, b = frames[k - 1].gray; let c = 0;
+    for (let i = 0; i < a.length; i += 3) if (Math.abs(a[i] - b[i]) > 28) c++;
+    e[k] = c;
+  }
+  const quiet = Math.max(3, median(Array.from(e).slice(1)) * 1.5 + 2);
+  let start = 0;
+  const ts = opts.ts || 1;
+  for (let k = 1; k <= n; k++) {
+    const endHere = k === n || (e[k] <= quiet && frames[k].t - frames[start].t > 1.5 * ts && (() => { // 0.6 s of quiet
+      let q = k; while (q < n && e[q] <= quiet && frames[q].t - frames[k].t < 0.6 * ts) q++; return q < n && frames[q].t - frames[k].t >= 0.6 * ts || q === n;
+    })());
+    if (!endHere) continue;
+    const part = frames.slice(start, k);
+    const a = analyzeOverhead(part, w, h, opts);
+    if (a.ok) out.push({ ...a, from: start, to: k - 1 });
+    start = k;
+  }
+  return out;
+}
+
+// Face angle from a printed marker on the putter head: rotation from address to just before impact.
+// reader(gray) -> {angle, cx, cy} | null (see marker.js). + = open (face points right of the stroke line).
+export function addMarkerFace(res, frames, reader) {
+  if (!res || !res.ok || !reader) return res;
+  const { seg, axis, right } = res;
+  const { w, h } = res.scale, half = res.r * 6;
+  const near = k => { for (let d = 0; d < 6; d++) for (const kk of [k - d, k + d]) if (res.headPx[kk]) return res.headPx[kk]; return null; };
+  const look = (from, to) => { const out = []; for (let k = Math.max(0, from); k <= Math.min(frames.length - 1, to); k++) {
+    const p = near(k); const m = reader(frames[k].gray, w, h, p ? { x: p[0], y: p[1], half } : null); if (m) out.push({ k, ...m }); } return out; };
+  const addr = look(seg.takeaway - 6, seg.takeaway);
+  let imp = [];
+  for (let k = seg.impact - 1; k >= Math.max(seg.top, seg.impact - 4) && !imp.length; k--) imp = look(k, k);
+  // the face is still turning: extend the last two readings to the exact impact time (at most one frame ahead)
+  if (imp.length) {
+    const k1 = imp[0].k, prev = look(k1 - 1, k1 - 1)[0], tImp = seg.times.impact, t1 = frames[k1].t;
+    if (prev) {
+      const dt = t1 - frames[prev.k].t, da = Math.atan2(Math.sin(imp[0].angle - prev.angle), Math.cos(imp[0].angle - prev.angle));
+      if (dt > 0 && Math.abs(da) < 0.05) imp[0] = { ...imp[0], angle: imp[0].angle + da * Math.min(1, (tImp - t1) / dt) };
+    }
+  }
+  res.marker = { seenAddress: addr.length, seenImpact: imp.length };
+  if (!addr.length || !imp.length) return res;
+  const circMean = a => Math.atan2(a.reduce((s, x) => s + Math.sin(x), 0), a.reduce((s, x) => s + Math.cos(x), 0));
+  // a square marker looks the same every 90°: take the smallest rotation
+  let d = imp[0].angle - circMean(addr.map(x => x.angle));
+  d = ((d + Math.PI / 4) % (Math.PI / 2) + Math.PI / 2) % (Math.PI / 2) - Math.PI / 4;
+  const nx = axis.x * Math.cos(d) - axis.y * Math.sin(d), ny = axis.x * Math.sin(d) + axis.y * Math.cos(d);
+  const face = Math.atan2(-(nx * right.x + ny * right.y), nx * axis.x + ny * axis.y) * 180 / Math.PI;
+  res.metrics.faceAngle = face;
+  const k1 = imp[0].k, dtReal = (frames[k1].t - frames[Math.max(0, k1 - 1)].t) / (seg.ts || 1);
+  res.marker.fps = dtReal > 0 ? Math.round(1 / dtReal) : null; // under ~100 fps the face is still turning between frames: approximate
+  res.marker.address = circMean(addr.map(x => x.angle)); res.marker.impact = imp[0].angle; res.marker.k = imp[0].k; res.marker.rot = d * 180 / Math.PI;
+  return res;
+}
+
+// Real time of a putt stroke is about 0.6–1.4 s. For slow-motion files pick the speed that makes it so.
+export function pickOverheadTs(videoTotal, prefer = null) {
+  if (!(videoTotal > 0)) return prefer || 1;
+  if (prefer && videoTotal / prefer >= 0.5 && videoTotal / prefer <= 1.6) return prefer;
+  let best = 1, err = Infinity;
+  for (const s of [1, 2, 4, 8]) { const e = Math.abs(Math.log(videoTotal / s / 0.9)); if (e < err) { err = e; best = s; } }
+  return best;
+}
+
+// Streaming putt finder for the overhead view (live camera and imported videos, incl. PuttrLab exports).
+// push(t, gray, crop) for each frame. A putt is analysed ~1 s (real) after the ball starts to roll.
+// crop (optional) = {gray, w, h, x0, y0, s}: a sharper cut-out near the ball for the marker reader.
+export class OverheadStream {
+  constructor({ w, h, ts = null, preferTs = null, hand = 'R', stimp = 10, maxFrames = 600, reader = null, onPutt = null, onBall = null }) {
+    Object.assign(this, { w, h, fixedTs: ts, preferTs, hand, stimp, maxFrames, reader, onPutt, onBall });
+    this.frames = []; this.ball = null; this.cand = null; this.lastCheck = -1e9; this.ref = null; this.pending = null; this.putts = [];
+  }
+  _region(gray, b) {
+    const rr = b.r * 0.6, out = [];
+    for (let y = Math.floor(b.y - rr); y <= b.y + rr; y++) for (let x = Math.floor(b.x - rr); x <= b.x + rr; x++)
+      if (x >= 0 && y >= 0 && x < this.w && y < this.h) out.push(gray[y * this.w + x]);
+    return out;
+  }
+  push(t, gray, crop = null) {
+    const F = this.frames; F.push({ t, gray, crop });
+    if (!this.t0Seen) { this.t0Seen = true; (this.log ||= []).push(['first', +t.toFixed(2)]); }
+    if (F.length > this.maxFrames && !this.pending) F.shift();
+    const tsGuess = this.fixedTs || this.preferTs || 1;
+    if (!this.ball) {
+      if (t - this.lastCheck < 0.08 * tsGuess) return;
+      this.lastCheck = t;
+      const b = findBall(gray, this.w, this.h);
+      if (b && this.cand && Math.hypot(b.x - this.cand.x, b.y - this.cand.y) < b.r * 0.4) {
+        if (++this.cand.n >= 3) { this.ball = { x: b.x, y: b.y, r: b.r, since: t }; (this.log ||= []).push(['ball', +t.toFixed(2)]); this.ref = this._region(gray, this.ball); this.onBall && this.onBall(this.ball); }
+      } else this.cand = b ? { ...b, n: 1 } : null;
+      return;
+    }
+    if (!this.pending) {
+      const cur = this._region(gray, this.ball); let d = 0;
+      for (let i = 0; i < cur.length; i++) d += Math.abs(cur[i] - this.ref[i]);
+      if (cur.length && d / cur.length > 40) { this.pending = { t, k: F.length - 1 }; (this.log ||= []).push(['roll', +t.toFixed(2)]); }
+      return;
+    }
+    if (t - this.pending.t >= 1.0 * tsGuess) this._finish();
+  }
+  flush() { if (this.pending) this._finish(); }
+  _finish() {
+    const F = this.frames, pk = this.pending.k, b = this.ball;
+    this.pending = null; this.ball = null; this.cand = null;
+    // start of the slice: the last frame where the ball was confirmed at rest, minus a little,
+    // then back to the last quiet moment with the putter near the ball (address)
+    let s0 = 0;
+    for (let k = pk - 1; k > 0; k--) if (F[k].t < b.since - 1e-9) { s0 = k; break; }
+    const slice = F.slice(Math.max(0, s0 - 2));
+    let res = analyzeOverhead(slice, this.w, this.h, { ts: 1, hand: this.hand, stimp: this.stimp });
+    let ts = this.fixedTs || 1;
+    if (res.ok && !this.fixedTs) { ts = pickOverheadTs(res.metrics.totalTime, this.preferTs); if (ts !== 1) res = analyzeOverhead(slice, this.w, this.h, { ts, hand: this.hand, stimp: this.stimp }); }
+    if (res.ok && this.reader) {
+      const rd = this.reader;
+      addMarkerFace(res, slice, (g, w, h, roi) => {
+        const f = slice.find(x => x.gray === g); const c = f && f.crop;
+                if (!c) return rd(g, w, h, roi);
+        return rd(c.gray, c.w, c.h, roi ? { x: (roi.x - c.x0) * c.s, y: (roi.y - c.y0) * c.s, half: roi.half * c.s } : null);
+      });
+    }
+    if (!res.ok) (this.fails ||= []).push({ t: this.frames[pk]?.t, reason: res.reason, n: slice.length });
+    if (res.ok) {
+      res.ts = ts; res.t0 = slice[0].t; res.t1 = slice[slice.length - 1].t;
+      this.putts.push(res); this.onPutt && this.onPutt(res, slice);
+      if (!this.fixedTs) this.preferTs = this.preferTs || ts;
+    }
+    // keep only the newest frames
+    this.frames = F.slice(-3);
+  }
+}

@@ -8,6 +8,7 @@ import { drawSkeleton, drawRefs, FAULT_PARTS, nearestFrame } from './draw.js';
 import { speak, stopSpeaking, unlockVoice, configureVoice, voices, hasVoice, rankedVoices, voiceStatus } from './voice.js';
 import { lineChart, barList } from './charts.js';
 import { makeVideo, loaded, grabFrame, toBlob, scanVideo, cutClip, pickTimeScale } from './media.js';
+import { initPutting } from './putt-app.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -28,7 +29,8 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '1.8';
+const APP_VERSION = '2.0';
+let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 const DEFAULTS = { lang: 'en', heightCm: 178, hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 0.95, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
 const saveSettings = () => { localStorage.setItem('gsc-settings', JSON.stringify(settings)); if (typeof saveProfiles === 'function' && profiles) saveProfiles(); configureVoice({ on: settings.voiceOn, rate: settings.rate, voiceName: settings.voiceName, lang: settings.lang }); };
@@ -48,21 +50,21 @@ function saveProfiles() {
   localStorage.setItem('gsc-profiles', JSON.stringify(profiles)); localStorage.setItem('gsc-active', activeId);
 }
 const mine = s => (s.profileId || 'p0') === activeId;
-async function mySwings() { return (await store.listSwings()).filter(mine); }
+async function mySwings() { return (await store.listSwings()).filter(s => s.kind !== 'putt' && mine(s)); }
 const FT = id => ({ ...(FAULT_BY_ID[id] || {}), ...faultText(id, LG()), id });
 const U = () => ({ lang: LG(), heightCm: +settings.heightCm || 178 });
 const UI = {
-  en: { tRecord: 'Record', tLibrary: 'Library', tProgress: 'Progress', tCoach: 'Coach', hLibrary: 'Swing library', hProgress: 'Progress', hCoach: 'Your coach',
+  en: { tRecord: 'Record', tLibrary: 'Library', tProgress: 'Progress', tCoach: 'Coach', tPutt: 'Putting', hLibrary: 'Swing library', hProgress: 'Progress', hCoach: 'Your coach',
     import: 'Import video', howFilm: 'How to film (1–3 angles)', whatFix: 'What to fix', measure: 'Measurements', share: 'Send to Claude for a deep review', del: 'Delete swing',
     diag: 'Missed a swing? Send tracking data to Claude', back: '◀︎ Back', repeat: '↻ Repeat', practice: 'Practice now: record with this focus',
     sendAll: '📤 Send all swings to Claude (again)', start: 'Start camera', stop: 'Stop camera', play: 'Play', pause: 'Pause', next: 'Next ▶︎', done: 'Done ✓', auto: '▶︎ Talk me through all steps', stopV: '■ Stop' },
-  bg: { tRecord: 'Запис', tLibrary: 'Библиотека', tProgress: 'Напредък', tCoach: 'Треньор', hLibrary: 'Библиотека с замахи', hProgress: 'Напредък', hCoach: 'Вашият треньор',
+  bg: { tRecord: 'Запис', tLibrary: 'Библиотека', tProgress: 'Напредък', tCoach: 'Треньор', tPutt: 'Пат', hLibrary: 'Библиотека с замахи', hProgress: 'Напредък', hCoach: 'Вашият треньор',
     import: 'Внеси видео', howFilm: 'Как да снимате (1–3 ъгъла)', whatFix: 'Какво да поправите', measure: 'Измервания', share: 'Изпрати на Claude за подробен анализ', del: 'Изтрий замаха',
     diag: 'Пропуснат замах? Изпратете данните на Claude', back: '◀︎ Назад', repeat: '↻ Повтори', practice: 'Тренирай сега с тази цел',
     sendAll: '📤 Изпрати всички замахи на Claude (отново)', start: 'Пусни камерата', stop: 'Спри камерата', play: 'Пусни', pause: 'Пауза', next: 'Напред ▶︎', done: 'Готово ✓', auto: '▶︎ Преведи ме през всички стъпки', stopV: '■ Спри' },
 };
 const ui = k => (UI[LG()] || UI.en)[k] ?? UI.en[k];
-function applyUI() { $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); document.documentElement.lang = LG(); }
+function applyUI() { if (putting) putting.applyText(); $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); document.documentElement.lang = LG(); }
 const posName = k => (POS_NAMES[LG()] || POS_NAMES.en)[k] || k;
 saveSettings();
 
@@ -88,6 +90,8 @@ function showTab(name) {
   if (name === 'library') renderLibrary();
   if (name === 'progress') renderProgress();
   if (name === 'coach') renderCoach();
+  if (name === 'putt') putting.onShow();
+  else if (putting && putting.isOn()) putting.stop();
   window.scrollTo(0, 0);
 }
 $$('.tabbar button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
@@ -127,7 +131,7 @@ async function startCamera() {
   try { await startCameraInner(); } finally { L.starting = false; }
 }
 async function startCameraInner() {
-  unlockVoice();
+  unlockVoice(); putting?.stop();
   if (!navigator.mediaDevices?.getUserMedia) { toast('Camera not available. Open the app over https in Safari or Chrome.'); return; }
   if (pickMime() === null) { toast('This browser cannot record video. Update iOS / use Safari or Chrome.'); return; }
   try { L.stream = await openStream(); } catch (e) { toast('Camera permission needed: ' + e.message, 4000); return; }
@@ -1071,6 +1075,7 @@ function switchProfile(id, quiet = false) {
   const p = me(); for (const k of PERSONAL) if (p[k] !== undefined) settings[k] = p[k];
   saveSettings(); renderProfileChip();
   L.sessionSwings = []; L.count = 0; $('#swingCounter').textContent = '0'; $('#lastSwing').innerHTML = ''; $('#importReport').innerHTML = '';
+  putting?.onProfile();
   thumbUrls.clear();
   const tab = ($$('.tabbar button').find(b => b.classList.contains('active')) || {}).dataset?.tab || 'record';
   showTab(tab); openProfiles();
@@ -1090,7 +1095,7 @@ $('#prAdd').onclick = () => {
 // ---------------- re-analyse saved swings when the engine improves ----------------
 const ENGINE_VERSION = '1.8';
 async function reanalyseAll(showToast = false) {
-  const all = await store.listSwings();
+  const all = (await store.listSwings()).filter(r => r.kind !== 'putt');
   const votes = {};
   for (const r of all) if (r.source === 'import' && r.ts) votes[r.ts] = (votes[r.ts] || 0) + 1;
   const prefer = +Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
@@ -1112,11 +1117,17 @@ async function reanalyseAll(showToast = false) {
   return changed;
 }
 
+// ---------------- putting ----------------
+putting = initPutting({
+  store, settings, saveSettings, getPose, busy, unbusy, toast, esc, uid, dayKey, scoreClass, shareFileWithTap, APP_VERSION,
+  activeId: () => activeId, me, stopSwingCamera: () => { if (L.on) stopCamera(true); },
+});
+
 // ---------------- boot ----------------
 if (localStorage.getItem('gsc-engine') !== ENGINE_VERSION) reanalyseAll().catch(() => {});
 renderProfileChip(); saveProfiles();
 applyUI();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => {};
-document.addEventListener('visibilitychange', () => { if (document.hidden && L.on) stopCamera(); });
-window.__gsc = { store, buildSwing, openViewer, renderLibrary, showTab, setPose: p => { pose = p; poseModel = settings.model; }, diag: () => lastScans.map(x => ({ name: x.name, n: x.frames.length, ts: x.ts, info: x.info, pose: x.pose })) }; // test/debug hook
+document.addEventListener('visibilitychange', () => { if (document.hidden && L.on) stopCamera(); if (document.hidden && putting?.isOn()) putting.stop(); });
+window.__gsc = { store, buildSwing, putting: () => putting, openViewer, renderLibrary, showTab, setPose: p => { pose = p; poseModel = settings.model; }, diag: () => lastScans.map(x => ({ name: x.name, n: x.frames.length, ts: x.ts, info: x.info, pose: x.pose })) }; // test/debug hook

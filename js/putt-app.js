@@ -1,0 +1,676 @@
+// 🎯 Putting tab: live capture (face-on body or overhead putter + ball), import (iPhone Slo-Mo,
+// PuttrLab or any overhead export), session (distance, results, metronome), library, viewer, coach.
+import { findPutts, analyzePutt, puttConsistency, puttStatus, PUTT_METRICS, PUTT_POSITIONS } from './putt-engine.js';
+import { detectPuttFaults, puttScore, puttFaultText, puttMetricName, puttMetricWhat, fmtPutt, puttIdeal, puttCue, puttSummary, puttSessionText, puttMeta, FAULT_METRIC } from './putt-coach.js';
+import { OverheadStream, findBall } from './topdown.js';
+import { PuttCapture } from './live-putt.js';
+import { loadAruco, makeMarkerReader } from './marker.js';
+import { drawSkeleton } from './draw.js';
+import { ClipRecorder, BITRATES, pickMime } from './recorder.js';
+import { makeVideo, loaded, grabFrame, toBlob, cutClip, seek } from './media.js';
+import { speak, stopSpeaking, unlockVoice } from './voice.js';
+
+export const PUTT_ENGINE = '1.0';
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const DISTS = [1, 2, 3, 5, 8, 12];
+const secTxt = (v, lang) => lang === 'bg' ? `${v.toFixed(2).replace('.', ',')} с` : `${v.toFixed(2)} s`;
+const mTxt = (d, lang) => `${d} ${lang === 'bg' ? 'м' : 'm'}`;
+const RES = ['made', 'short', 'long', 'left', 'right'];
+
+const PU = {
+  en: {
+    h: 'Putting coach', tab: 'Putting', faceOn: '🧍 Face-on (body)', overhead: '⬇️ Overhead (putter + ball)', start: 'Start camera', stop: 'Stop camera', imp: 'Import video',
+    off: 'Camera off', dist: 'Distance', last: 'Last putt', metro: '🎵 Metronome', stimp: 'Green speed (Stimp)', send: '📤 Send new putts to Claude', list: 'Your putts', how: 'How to film putts',
+    emptyF: 'Phone in front of you at chest height, about 2 m away.<br>Whole body, putter and ball in frame.', emptyO: 'Phone about 1 m above the ball, looking straight down.<br>Ball, putter and 30 cm in front of the ball in frame.',
+    res: { made: '✓ In', short: 'Short', long: 'Long', left: 'Left', right: 'Right' },
+    pill: { ready: 'I see you · settle at address', frame: 'Step into the frame', ball: 'Put a ball down', ballOk: 'Ball found · putt when ready', putt: 'Putt saved', saving: 'Analysing putt…', no: 'Not a putt · not saved' },
+    seen: n => `${n} putt${n === 1 ? '' : 's'}`, putt: 'Putt', score: 'Putt score', rhythmGood: 'good is about 2:1', coachMe: '🎙 Coach me through this putt', fixFirst: 'Fix this first', noFault: 'No faults in this putt. Keep this stroke.',
+    fix: 'What to fix', meas: 'Measurements', del: 'Delete putt', delQ: 'Delete this putt?', result: 'Result', lines: 'lines', play: 'Play', pause: 'Pause',
+    tapRow: 'Tap a row for a plain explanation.', cmNote: h => `Body sizes in cm are worked out from your height (${h} cm). Overhead sizes come from the ball (42.67 mm).`,
+    sessionH: 'This session', newSession: 'New session', made: 'made', avgRhythm: 'rhythm', spread: 'time spread', coachSession: '🔊 Coach me on this session', topFault: 'Practise this', drill: 'Drill',
+    noPutts: 'No putts yet. Start the camera and putt, or import a video.', nothingNew: 'All putts were already sent.', none: 'No putts yet',
+    imported: (s, f) => `Import: ${s} putt${s === 1 ? '' : 's'} saved from ${f} video${f === 1 ? '' : 's'}`, found: (n, v, ts) => `${n} putt${n === 1 ? '' : 's'} · ${v}${ts > 1 ? ` · slow-mo ${ts}×` : ''}`,
+    noneFound: 'no putt found', looking: 'finding putts…', cutting: (i, n) => `cutting putt ${i} of ${n}…`, viewF: 'face-on', viewO: 'overhead', marker: 'marker ✓',
+    camErr: 'Camera permission needed: ', modelErr: 'Could not load the AI model: ', sessSaid: n => `Session of ${n} putts.`, again: 'Send all putts to Claude (again)',
+    pos: { address: 'Address', top: 'Top', impact: 'Impact', finish: 'Finish' }, walkGood: 'Good putt.', listen: '🔊 Listen',
+    tsHint: 'If the times look 2, 4 or 8 times too slow, the video is slow motion: the app finds that by itself from the stroke.',
+  },
+  bg: {
+    h: 'Треньор по патване', tab: 'Пат', faceOn: '🧍 Отпред (тяло)', overhead: '⬇️ Отгоре (патер + топка)', start: 'Пусни камерата', stop: 'Спри камерата', imp: 'Внеси видео',
+    off: 'Камерата е изключена', dist: 'Разстояние', last: 'Последен пат', metro: '🎵 Метроном', stimp: 'Скорост на грийна (Stimp)', send: '📤 Изпрати новите патове на Claude', list: 'Вашите патове', how: 'Как да снимате патове',
+    emptyF: 'Телефонът е пред вас на височина на гърдите, на около 2 м.<br>Цялото тяло, патерът и топката да се виждат.', emptyO: 'Телефонът е на около 1 м над топката, гледа право надолу.<br>Топката, патерът и 30 см пред топката да се виждат.',
+    res: { made: '✓ Вкаран', short: 'Къс', long: 'Дълъг', left: 'Ляво', right: 'Дясно' },
+    pill: { ready: 'Виждам ви · застанете в стойка', frame: 'Влезте в кадъра', ball: 'Сложете топка', ballOk: 'Топката е намерена · патвайте', putt: 'Патът е записан', saving: 'Анализирам пата…', no: 'Не е пат · не е записан' },
+    seen: n => `${n} пата`, putt: 'Пат', score: 'Оценка на пата', rhythmGood: 'добре е около 2:1', coachMe: '🎙 Обясни ми пата с глас', fixFirst: 'Поправете първо', noFault: 'Няма грешки в този пат. Запазете този удар.',
+    fix: 'Какво да поправите', meas: 'Измервания', del: 'Изтрий пата', delQ: 'Да изтрия ли този пат?', result: 'Резултат', lines: 'линии', play: 'Пусни', pause: 'Пауза',
+    tapRow: 'Натиснете ред за обяснение.', cmNote: h => `Размерите на тялото в см са изчислени от ръста ви (${h} см). Размерите отгоре са от топката (42,67 мм).`,
+    sessionH: 'Тази тренировка', newSession: 'Нова тренировка', made: 'вкарани', avgRhythm: 'ритъм', spread: 'разлика във времето', coachSession: '🔊 Обясни ми тренировката', topFault: 'Тренирайте това', drill: 'Упражнение',
+    noPutts: 'Още няма патове. Пуснете камерата и патвайте или внесете видео.', nothingNew: 'Всички патове вече са изпратени.', none: 'Още няма патове',
+    imported: (s, f) => `Внасяне: ${s} пата записани от ${f} видео`, found: (n, v, ts) => `${n} пата · ${v}${ts > 1 ? ` · забавено ${ts}×` : ''}`,
+    noneFound: 'не е намерен пат', looking: 'търся патове…', cutting: (i, n) => `изрязвам пат ${i} от ${n}…`, viewF: 'отпред', viewO: 'отгоре', marker: 'маркер ✓',
+    camErr: 'Нужно е разрешение за камерата: ', modelErr: 'AI моделът не се зареди: ', sessSaid: n => `Тренировка от ${n} пата.`, again: 'Изпрати всички патове на Claude (отново)',
+    pos: { address: 'Стойка', top: 'Горе', impact: 'Удар', finish: 'Финал' }, walkGood: 'Добър пат.', listen: '🔊 Чуй',
+    tsHint: 'Ако времената са 2, 4 или 8 пъти по-бавни, видеото е забавено: приложението само го разпознава от удара.',
+  },
+};
+const HOW = {
+  en: `<ol>
+    <li><b>Face-on (no accessories)</b>: phone in front of your chest, about 2 m away, at chest height. Whole body, putter and ball in the picture. Gives rhythm, stroke time, length, head movement, shoulders vs hands, deceleration.</li>
+    <li><b>Overhead (tripod or overhead arm)</b>: phone about 1 m above the ball, looking straight down. Gives putter path, stroke length in cm, acceleration, ball start line and ball speed, and the roll distance from your green speed.</li>
+    <li><b>Face angle</b>: print the <a href="marker.html" target="_blank">putter marker</a> and tape it on top of the putter head. Film overhead with the iPhone <b>Slo-Mo</b> camera, then Import.</li>
+    <li><b>PuttrLab or other apps</b>: export the overhead video (Share › Save Video), then tap <b>Import video</b> here. I find each putt, cut it and analyse it.</li>
+    <li>Tap the distance before you putt and the result after it (In, Short, Long, Left, Right). The session card shows make % and how steady your rhythm is.</li>
+    <li>🎵 Metronome: three beeps = start back, top, ball. Tour players take about 0.9 s from start to impact on every putt.</li>
+  </ol>`,
+  bg: `<ol>
+    <li><b>Отпред (без аксесоари)</b>: телефонът е пред гърдите ви, на около 2 м, на височина на гърдите. Цялото тяло, патерът и топката да се виждат. Дава ритъм, време на удара, дължина, движение на главата, рамене спрямо ръце, забавяне.</li>
+    <li><b>Отгоре (статив или рамо)</b>: телефонът е на около 1 м над топката, гледа право надолу. Дава пътя на патера, дължина на замаха в см, ускорение, посоката на тръгване и скоростта на топката, и колко далече би се търкаляла при вашия грийн.</li>
+    <li><b>Ъгъл на лицето</b>: отпечатайте <a href="marker.html?lang=bg" target="_blank">маркера за патера</a> и го залепете отгоре на главата. Снимайте отгоре със <b>Slo-Mo</b> камерата на iPhone и после Внеси.</li>
+    <li><b>PuttrLab или други приложения</b>: експортирайте видеото отгоре (Сподели › Запази видеото) и натиснете <b>Внеси видео</b> тук. Намирам всеки пат, изрязвам го и го анализирам.</li>
+    <li>Изберете разстоянието преди пата и резултата след него (Вкаран, Къс, Дълъг, Ляво, Дясно). Картата на тренировката показва процент вкарани и колко постоянен е ритъмът ви.</li>
+    <li>🎵 Метроном: три сигнала = тръгване назад, горе, топката. Професионалистите отделят около 0,9 с от тръгването до удара при всеки пат.</li>
+  </ol>`,
+};
+
+export function initPutting(X) {
+  const LG = () => X.settings.lang || 'en';
+  const T = () => PU[LG()] || PU.en;
+  const S = X.settings;
+  S.puttView ||= 'face-on'; S.puttDist ||= 2; S.puttTime ||= 0.9; S.stimp ||= 10;
+  const U = () => ({ lang: LG(), heightCm: +S.heightCm || 178 });
+  const P = { on: false, starting: false, stream: null, rec: null, recStart: 0, cap: null, ar: 9 / 16, q: Promise.resolve(), session: [], lastId: null, gray: null, crop: null, reader: null, view: S.puttView, fpsT: [] };
+  const cam = $('#puCam'), ov = $('#puOverlay'), octx = ov.getContext('2d');
+  const enqueue = fn => (P.q = P.q.then(fn).catch(e => console.warn('putt', e)));
+  const pill = (t, cls = '') => { const p = $('#puPill'); p.textContent = t; p.className = 'pill ' + cls; };
+  const mine = r => r.kind === 'putt' && (r.profileId || 'p0') === X.activeId();
+  const myPutts = async () => (await X.store.listSwings()).filter(mine);
+
+  // ---------- static texts ----------
+  function applyText() {
+    const t = T();
+    $('#puH').textContent = t.h; $('#puVF').textContent = t.faceOn; $('#puVO').textContent = t.overhead;
+    $('#puCamBtn').textContent = P.on ? t.stop : t.start; $('#puImpT').textContent = t.imp;
+    $('#puDistL').textContent = t.dist; $('#puResL').textContent = t.last; $('#puMetro').textContent = t.metro; $('#puStimpL').textContent = t.stimp;
+    $('#puSend').textContent = t.send; $('#puListH').textContent = t.list; $('#puHowS').textContent = t.how; $('#puHowBody').innerHTML = HOW[LG()] || HOW.en;
+    $('#puEmptyText').innerHTML = P.view === 'overhead' ? t.emptyO : t.emptyF; $('#puEmptyIcon').textContent = P.view === 'overhead' ? '📱 ⬇️ ⛳' : '📱 ⟶ 🧍';
+    $('#puStimpRow').classList.toggle('hidden', P.view !== 'overhead');
+    if (!P.on) pill(t.off);
+    $('#pvFixH').textContent = t.fix; $('#pvMeasH').textContent = t.meas; $('#pvDelete').textContent = t.del; $('#pvResL').textContent = t.result; $('#pvLinesL').textContent = t.lines;
+    $('#puDist').innerHTML = DISTS.map(d => `<button class="chip ${+S.puttDist === d ? 'active' : ''}" data-d="${d}">${mTxt(d, LG())}</button>`).join('');
+    $$('#puDist .chip').forEach(c => c.onclick = () => { S.puttDist = +c.dataset.d; X.saveSettings(); applyText(); });
+    $('#puTime').textContent = secTxt(+S.puttTime, LG());
+    $('#puStimp').value = String(S.stimp);
+    renderResults($('#puRes'), null);
+  }
+  $$('#puView .chip').forEach(c => c.onclick = async () => {
+    P.view = S.puttView = c.dataset.v; X.saveSettings();
+    $$('#puView .chip').forEach(x => x.classList.toggle('active', x === c));
+    applyText();
+    if (P.on) { stop(true); await start(); }
+  });
+  $('#puStimp').onchange = e => { S.stimp = +e.target.value; X.saveSettings(); };
+
+  // ---------- results ----------
+  function renderResults(host, rec) {
+    const id = rec ? rec.id : P.lastId; const res = rec ? rec.result || [] : (P.session.find(r => r.id === P.lastId)?.result || []);
+    host.innerHTML = RES.map(k => `<button class="chip ${k === 'made' ? 'res-made' : 'res-miss'} ${res.includes(k) ? 'active' : ''}" data-r="${k}" ${id ? '' : 'disabled style="opacity:.4"'}>${T().res[k]}</button>`).join('');
+    host.querySelectorAll('.chip').forEach(c => c.onclick = async () => {
+      if (!id) return;
+      const r = await X.store.getSwing(id); if (!r) return;
+      let cur = r.result || []; const k = c.dataset.r;
+      if (cur.includes(k)) cur = cur.filter(x => x !== k);
+      else {
+        if (k === 'made') cur = ['made'];
+        else { cur = cur.filter(x => x !== 'made' && x !== { short: 'long', long: 'short', left: 'right', right: 'left' }[k]); cur.push(k); }
+      }
+      r.result = cur; await X.store.updateSwing(r);
+      const s = P.session.find(x => x.id === id); if (s) s.result = cur;
+      renderResults(host, rec ? r : null); if (!rec) renderResults($('#puRes'), null); else if (id === P.lastId) renderResults($('#puRes'), null);
+      renderSession(); renderList();
+    });
+  }
+
+  // ---------- metronome: three beeps = start back, top (2/3), ball ----------
+  const M = { ctx: null, on: false, timer: 0, next: 0 };
+  function beep(at, f) {
+    const o = M.ctx.createOscillator(), g = M.ctx.createGain();
+    o.frequency.value = f; o.type = 'sine'; g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.5, at + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, at + 0.07);
+    o.connect(g).connect(M.ctx.destination); o.start(at); o.stop(at + 0.09);
+  }
+  function metroTick() {
+    const Tt = +S.puttTime, cycle = Math.max(2.6, Tt * 3);
+    while (M.next < M.ctx.currentTime + 0.3) { beep(M.next, 660); beep(M.next + Tt * 2 / 3, 880); beep(M.next + Tt, 1320); M.next += cycle; }
+  }
+  function metro(on) {
+    M.on = on; $('#puMetro').classList.toggle('on', on);
+    clearInterval(M.timer);
+    if (!on) return;
+    M.ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+    M.ctx.resume?.(); M.next = M.ctx.currentTime + 0.3; M.timer = setInterval(metroTick, 100); metroTick();
+  }
+  $('#puMetro').onclick = () => metro(!M.on);
+  const stepTime = d => { S.puttTime = Math.max(0.6, Math.min(1.4, Math.round((+S.puttTime + d) * 100) / 100)); X.saveSettings(); $('#puTime').textContent = secTxt(+S.puttTime, LG()); };
+  $('#puTimeMinus').onclick = () => stepTime(-0.05); $('#puTimePlus').onclick = () => stepTime(0.05);
+
+  // ---------- build + save ----------
+  function finishRec(rec) {
+    rec.faults = detectPuttFaults(rec.metrics);
+    rec.score = puttScore(rec.faults);
+    return rec;
+  }
+  async function thumbOf(blob, t) {
+    try { const url = URL.createObjectURL(blob); const v = makeVideo(url); await loaded(v); const c = await grabFrame(v, t, 300); const b = await toBlob(c); v.remove(); URL.revokeObjectURL(url); return b; }
+    catch { return null; }
+  }
+  async function saveFaceOn({ blob, frames, ar, ts, source, fileName = '', fileDate = null, start = 0 }) {
+    const found = findPutts(frames, ar, { ts, hand: S.hand });
+    if (!found.length) return null;
+    // the putt nearest the clip centre
+    const seg = found[0];
+    const { metrics } = analyzePutt(frames, ar, seg, { hand: S.hand });
+    const rec = finishRec({ id: X.uid(), kind: 'putt', createdAt: Date.now(), day: X.dayKey(), source, view: 'face-on', ar, ts, hand: S.hand, profileId: X.activeId(),
+      frames, seg: { ...seg, times: seg.times }, metrics, start, distance: +S.puttDist, result: [], mime: blob.type, size: blob.size, fileName, fileDate, engine: PUTT_ENGINE });
+    await X.store.saveSwing(rec, blob, await thumbOf(blob, seg.times.impact));
+    return rec;
+  }
+  async function saveOverhead({ blob, res, shift, ar, source, fileName = '', fileDate = null }) {
+    const sh = t => +(t + shift).toFixed(4);
+    const times = Object.fromEntries(Object.entries(res.seg.times).map(([k, v]) => [k, sh(v)]));
+    const rec = finishRec({ id: X.uid(), kind: 'putt', createdAt: Date.now(), day: X.dayKey(), source, view: 'overhead', ar, ts: res.ts || 1, hand: S.hand, profileId: X.activeId(),
+      seg: { times }, metrics: res.metrics, start: Math.max(0, times.address - 0.6 * (res.ts || 1)), distance: +S.puttDist, result: [], stimp: +S.stimp,
+      track: { ball: res.ball, axis: res.axis, right: res.right, head: res.head.map(p => ({ ...p, t: sh(p.t) })), ballTrack: res.ballTrack.map(p => ({ ...p, t: sh(p.t) })), marker: res.marker || null },
+      mime: blob.type, size: blob.size, fileName, fileDate, engine: PUTT_ENGINE });
+    await X.store.saveSwing(rec, blob, await thumbOf(blob, times.impact));
+    return rec;
+  }
+  async function afterPutt(rec) {
+    P.session.push(rec); P.lastId = rec.id;
+    $('#puCount').textContent = P.session.length;
+    renderResults($('#puRes'), null); renderLast(rec); renderSession(); renderList();
+    if (S.cue !== 'off') await speak(`${T().putt} ${P.session.length}. ${puttCue(rec, { lang: LG(), level: S.cue === 'detailed' ? 'detailed' : 'short' })}`);
+    if (P.session.length % 10 === 0) speakSession(true);
+  }
+
+  // ---------- live camera ----------
+  async function openStream() {
+    const want = { facingMode: S.camera, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: +S.fps } };
+    try { return await navigator.mediaDevices.getUserMedia({ audio: false, video: want }); }
+    catch { return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: S.camera } }); }
+  }
+  async function start() {
+    if (P.starting) return; P.starting = true;
+    try { await startInner(); } finally { P.starting = false; }
+  }
+  async function startInner() {
+    unlockVoice(); X.stopSwingCamera();
+    const t = T();
+    if (!navigator.mediaDevices?.getUserMedia || pickMime() === null) return X.toast('Camera / recording not available in this browser.');
+    try { P.stream = await openStream(); } catch (e) { return X.toast(t.camErr + e.message, 4000); }
+    cam.srcObject = P.stream;
+    cam.style.transform = ov.style.transform = S.camera === 'user' ? 'scaleX(-1)' : '';
+    await cam.play().catch(() => {});
+    if (!cam.videoWidth) await new Promise(r => cam.addEventListener('loadedmetadata', r, { once: true }));
+    P.ar = cam.videoWidth / cam.videoHeight;
+    $('#puStage').style.aspectRatio = `${cam.videoWidth} / ${cam.videoHeight}`;
+    ov.width = cam.videoWidth; ov.height = cam.videoHeight;
+    P.rec = new ClipRecorder(P.stream, { bitrate: BITRATES[S.quality] });
+    const restart = () => enqueue(async () => { const p = await P.rec.start(); P.recStart = p / 1000; });
+    if (P.view === 'face-on') {
+      try { P.pose = await X.getPose(); } catch (e) { X.toast(t.modelErr + e.message, 5000); stop(true); return; }
+      P.cap = new PuttCapture({ ar: P.ar, hand: S.hand, onPutt: (seg, frames) => {
+        const t0 = P.recStart;
+        pill(t.pill.saving);
+        enqueue(async () => {
+          const blob = await P.rec.stop(); const p = await P.rec.start(); P.recStart = p / 1000;
+          const rel = frames.map(f => ({ t: +(f.t - t0).toFixed(4), lm: f.lm }));
+          const rec = blob && blob.size ? await saveFaceOn({ blob, frames: rel, ar: P.ar, ts: 1, source: 'live', start: Math.max(0, rel[0].t) }) : null;
+          if (rec) { pill(`${t.pill.putt} · ${P.session.length + 1}`, 'armed'); await afterPutt(rec); } else pill(t.pill.no);
+        });
+      } });
+    } else {
+      const w = 320, h = Math.round(320 / P.ar);
+      P.gray = Object.assign(document.createElement('canvas'), { width: w, height: h });
+      P.crop = Object.assign(document.createElement('canvas'), { width: 224, height: 224 });
+      try { P.reader = makeMarkerReader(await loadAruco()); } catch { P.reader = null; }
+      P.cap = new OverheadStream({ w, h, ts: 1, hand: S.hand, stimp: +S.stimp, maxFrames: 420, reader: P.reader,
+        onBall: () => pill(t.pill.ballOk, 'armed'),
+        onPutt: res => {
+          const t0 = P.recStart;
+          pill(t.pill.saving);
+          enqueue(async () => {
+            const blob = await P.rec.stop(); const p = await P.rec.start(); P.recStart = p / 1000;
+            const rec = blob && blob.size ? await saveOverhead({ blob, res, shift: -t0, ar: P.ar, source: 'live' }) : null;
+            if (rec) { pill(`${t.pill.putt} · ${P.session.length + 1}`, 'armed'); await afterPutt(rec); } else pill(t.pill.no);
+          });
+        } });
+      pill(t.pill.ball);
+    }
+    restart();
+    P.on = true;
+    $('#puEmpty').classList.add('hidden'); $('#puCount').classList.remove('hidden'); $('#puCount').textContent = P.session.length;
+    $('#puCamBtn').textContent = t.stop; $('#puCamBtn').classList.remove('primary');
+    try { P.wake = await navigator.wakeLock?.request('screen'); } catch {}
+    loop();
+  }
+  function grayOf(canvas, src, sx, sy, sw, sh) {
+    const c = canvas.getContext('2d', { willReadFrequently: true });
+    if (sw) c.drawImage(src, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height); else c.drawImage(src, 0, 0, canvas.width, canvas.height);
+    const d = c.getImageData(0, 0, canvas.width, canvas.height).data, g = new Uint8Array(canvas.width * canvas.height);
+    for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8;
+    return g;
+  }
+  // a sharper cut-out around the ball (for the marker), ball radius -> 16 px
+  function cropOf(video, b, w) {
+    if (!b) return null;
+    const k = video.videoWidth / w, R = b.r * 7, s = 16 / b.r;
+    const g = grayOf(P.crop, video, (b.x - R) * k, (b.y - R) * k, 2 * R * k, 2 * R * k);
+    return { gray: g, w: P.crop.width, h: P.crop.height, x0: b.x - R, y0: b.y - R, s: P.crop.width / (2 * R) || s };
+  }
+  function loop() {
+    if (!P.on) return;
+    const now = performance.now(), t = now / 1000;
+    P.fpsT.push(now); while (P.fpsT.length && now - P.fpsT[0] > 1000) P.fpsT.shift();
+    octx.clearRect(0, 0, ov.width, ov.height);
+    if (cam.readyState >= 2) {
+      if (P.view === 'face-on') {
+        const lm = P.pose.detect(cam, now);
+        if (lm) drawSkeleton(octx, lm, ov.width, ov.height, { width: Math.max(3, ov.width / 220) });
+        P.cap.push(t, lm);
+        if (!lm) pill(T().pill.frame, 'warn');
+        if (P.rec.active && t - P.recStart > 20 && P.cap.quiet(1.5)) enqueue(async () => { const p = await P.rec.start(); P.recStart = p / 1000; });
+      } else {
+        const st = P.cap, w = P.gray.width;
+        const g = grayOf(P.gray, cam);
+        if (P.prevG) { let d = 0, c = 0; for (let i = 0; i < g.length; i += 7) { d += Math.abs(g[i] - P.prevG[i]) > 25; c++; } if (d / c > 0.004) P.moveT = t; }
+        P.prevG = g;
+        st.push(t, g, cropOf(cam, st.ball, w));
+        if (st.ball) {
+          const k = ov.width / w; octx.strokeStyle = '#3DDC84'; octx.lineWidth = Math.max(3, ov.width / 300);
+          octx.beginPath(); octx.arc(st.ball.x * k, st.ball.y * k, st.ball.r * k * 1.6, 0, 7); octx.stroke();
+        }
+        if (P.rec.active && t - P.recStart > 20 && !st.pending && t - (P.moveT || 0) > 1.5) enqueue(async () => { const p = await P.rec.start(); P.recStart = p / 1000; });
+      }
+    }
+    $('#puInfo').textContent = `${P.fpsT.length} fps`;
+    if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(loop); else requestAnimationFrame(loop);
+  }
+  function stop(silent = false) {
+    if (!P.on && !P.stream) return;
+    P.on = false;
+    P.rec?.discard(); P.stream?.getTracks().forEach(t => t.stop()); P.stream = null; cam.srcObject = null;
+    octx.clearRect(0, 0, ov.width, ov.height);
+    try { P.wake?.release(); } catch {}
+    $('#puEmpty').classList.remove('hidden'); $('#puCamBtn').textContent = T().start; $('#puCamBtn').classList.add('primary'); pill(T().off);
+    if (!silent && P.session.length >= 3) speakSession(false);
+  }
+  $('#puCamBtn').onclick = () => (P.on ? stop() : start());
+  $('#puFlip').onclick = async () => { S.camera = S.camera === 'user' ? 'environment' : 'user'; X.saveSettings(); if (P.on) { stop(true); await start(); } };
+
+  // ---------- import (Slo-Mo, PuttrLab and other exports) ----------
+  $('#puImport').onchange = async e => {
+    const files = [...e.target.files]; e.target.value = '';
+    if (!files.length) return;
+    unlockVoice(); stop(true); X.stopSwingCamera();
+    const state = { cancelled: false, video: null, preferTs: null };
+    const cancel = () => { state.cancelled = true; state.video?.pause(); };
+    const out = [];
+    for (let i = 0; i < files.length && !state.cancelled; i++) {
+      const r = await importOne(files[i], files.length > 1 ? `${i + 1}/${files.length}: ` : '', state, cancel);
+      if (r.ts && r.saved) state.preferTs ||= r.ts;
+      out.push(r);
+    }
+    X.unbusy();
+    const t = T(), saved = out.reduce((a, r) => a + r.saved, 0);
+    $('#puImportReport').innerHTML = `<div class="card"><b>${X.esc(t.imported(saved, files.length))}</b>
+      ${out.map(r => `<div class="small muted">${X.esc(r.name)}: ${r.error ? 'error: ' + X.esc(r.error) : r.saved ? X.esc(t.found(r.saved, r.view === 'overhead' ? t.viewO : t.viewF, r.ts)) + (r.marker ? ' · ' + t.marker : '') : t.noneFound}</div>`).join('')}
+      ${saved ? '' : `<p class="small muted">${X.esc(t.tsHint)}</p>`}</div>`;
+    if (saved) speakSession(true);
+  };
+
+  // play the video on screen and call fn(mediaTime) for each frame; adapts speed to keep up
+  function playEach(v, fn, { target = 30 } = {}) {
+    return new Promise(res => {
+      let done = false, ema = 10, rate = 1, lastAdj = 0, got = false;
+      const finish = () => { if (done) return; done = true; v.pause(); res(); };
+      v.addEventListener('ended', finish, { once: true });
+      const iv = setInterval(() => { if (done) clearInterval(iv); else if (got && v.paused) { clearInterval(iv); finish(); } }, 300);
+      const step = (now, meta) => {
+        if (done) return; got = true;
+        const t0 = performance.now(); fn(meta ? meta.mediaTime : v.currentTime); ema = ema * 0.85 + (performance.now() - t0) * 0.15;
+        if (performance.now() - lastAdj > 400) {
+          lastAdj = performance.now();
+          const want = Math.max(0.1, Math.min(1, 1000 / (ema * 1.3) / target));
+          if (Math.abs(want - rate) > 0.05) { rate = want; try { v.playbackRate = rate; } catch {} }
+        }
+        if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(step); else requestAnimationFrame(() => step());
+      };
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(step); else requestAnimationFrame(() => step());
+      v.play().catch(finish);
+    });
+  }
+  async function importOne(file, label, state, cancel) {
+    const t = T();
+    const r = { name: file.name || 'video', saved: 0, ts: 1, view: null, marker: false };
+    const host = $('#busyVideo'), bov = $('#busyOverlay'), bctx = bov.getContext('2d');
+    const url = URL.createObjectURL(file);
+    let v;
+    try {
+      let pose = null; try { pose = await X.getPose(); } catch {} // (loads once; hides the busy box when done)
+      X.busy(`${label}${t.looking}`, 0, cancel);
+      host.classList.remove('hidden');
+      v = makeVideo(url, host); state.video = v;
+      await loaded(v);
+      bov.width = v.videoWidth; bov.height = v.videoHeight; host.style.width = `min(100%, ${(42 * v.videoWidth / v.videoHeight).toFixed(1)}vh)`;
+      const dur = v.duration, ar = v.videoWidth / v.videoHeight;
+      await seek(v, 0);
+      try { await v.play(); v.pause(); } catch {
+        await new Promise((res, rej) => { const b = $('#busyTap'); b.textContent = LG() === 'bg' ? 'Натиснете за старт' : 'Tap to start'; b.classList.remove('hidden'); b.onclick = () => { b.classList.add('hidden'); v.play().then(() => { v.pause(); res(); }, rej); }; });
+      }
+      await seek(v, 0);
+      // which view? body clearly visible -> face-on; else a ball -> overhead
+      const w = 320, h = Math.max(2, Math.round(320 / ar));
+      const small = Object.assign(document.createElement('canvas'), { width: w, height: h });
+      // body tracking gets its own (GPU-friendly) canvas, up to 640 px like the swing importer
+      const ps = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight));
+      const pcv = Object.assign(document.createElement('canvas'), { width: Math.round(v.videoWidth * ps), height: Math.round(v.videoHeight * ps) }), pcx = pcv.getContext('2d');
+      const poseOf = () => { pcx.drawImage(v, 0, 0, pcv.width, pcv.height); try { return pose ? pose.detect(pcv, performance.now()) : null; } catch { return null; } };
+      P.crop ||= Object.assign(document.createElement('canvas'), { width: 224, height: 224 });
+      let votes = { body: 0, ball: 0, n: 0 }, view = null;
+      const faceFrames = [];
+      let stream = null;
+      const pend = [];
+      const reader = await loadAruco().then(A => makeMarkerReader(A)).catch(() => null);
+      // pass 1: a few frames to see which view this is, then back to the start
+      await playEach(v, () => {
+        if (state.cancelled || view) { v.pause(); return; }
+        const g = grayOf(small, v);
+        let sum = 0; for (let i = 0; i < g.length; i += 16) sum += g[i];
+        if (sum / (g.length / 16) < 8) return; // not decoded yet (black frame)
+        const lm = poseOf();
+        const ok = lm && [11, 12, 15, 16, 23, 24].every(i => lm[i * 3 + 2] > 0.6) && Math.abs(lm[33] - lm[36]) > 0.03;
+        votes.n++; if (ok) votes.body++; if (findBall(g, w, h)) votes.ball++;
+        if ((votes.n >= 6 && (votes.body >= votes.n * 0.6 || votes.ball >= votes.n * 0.5)) || votes.n >= 15) {
+          view = votes.body >= votes.n * 0.6 ? 'face-on' : votes.ball >= votes.n * 0.3 ? 'overhead' : P.view;
+          v.pause();
+        }
+      }, { target: 10 });
+      if (state.cancelled) return r;
+      view ||= P.view;
+      await seek(v, 0);
+      // pass 2: track every frame
+      await playEach(v, mt => {
+        if (state.cancelled) { v.pause(); return; }
+        if (view === 'face-on') {
+          const lm = poseOf();
+          if (lm) faceFrames.push({ t: mt, lm });
+          bctx.clearRect(0, 0, bov.width, bov.height); if (lm) drawSkeleton(bctx, lm, bov.width, bov.height, { width: Math.max(3, bov.width / 200) });
+        } else {
+          stream ||= new OverheadStream({ w, h, preferTs: state.preferTs, hand: S.hand, stimp: +S.stimp, reader, onPutt: res => pend.push(res) });
+          const g = grayOf(small, v);
+          stream.push(mt, g, cropOf(v, stream.ball, w));
+          bctx.clearRect(0, 0, bov.width, bov.height);
+          if (stream.ball) { const k = bov.width / w; bctx.strokeStyle = '#3DDC84'; bctx.lineWidth = Math.max(3, bov.width / 250); bctx.beginPath(); bctx.arc(stream.ball.x * k, stream.ball.y * k, stream.ball.r * k * 1.6, 0, 7); bctx.stroke(); }
+        }
+        X.busy(`${label}${t.looking} ${Math.round(100 * mt / dur)}%`, mt / dur, cancel);
+      }, { target: 25 });
+      if (state.cancelled) return r;
+      r.view = view || P.view;
+      r.dbg = { votes, faceFrames: faceFrames.length, streamFrames: stream ? stream.frames.length : 0, ball: !!(stream && (stream.ball || stream.putts.length)), pend: pend.length, fails: stream && stream.fails, log: stream && stream.log, dur, size: [v.videoWidth, v.videoHeight] };
+      (window.__puttDbg ||= []).push(r.dbg);
+      if (r.view === 'face-on') {
+        // slow-motion speed: the one that finds most putts with a believable stroke time (~0.9 s)
+        let best = { list: [], ts: 1, err: Infinity };
+        for (const ts of state.preferTs ? [state.preferTs, 1, 2, 4, 8] : [1, 2, 4, 8]) {
+          const list = findPutts(faceFrames, ar, { ts, hand: S.hand });
+          if (!list.length) continue;
+          const tt = list.map(s => (s.times.impact - s.times.address) / ts).sort((a, b) => a - b)[list.length >> 1];
+          const err = Math.abs(Math.log(tt / 0.9));
+          if (list.length > best.list.length || (list.length === best.list.length && err < best.err - 0.2)) best = { list, ts, err };
+        }
+        r.ts = best.ts;
+        for (let i = 0; i < best.list.length && !state.cancelled; i++) {
+          const s = best.list[i];
+          X.busy(`${label}${t.cutting(i + 1, best.list.length)}`, (i + 0.5) / best.list.length, cancel);
+          const a = Math.max(0, s.times.address - 0.6 * r.ts), b = Math.min(dur, s.times.finish + 0.6 * r.ts);
+          const clip = await cutClip(v, a, b, { quality: S.quality });
+          const fr = faceFrames.filter(f => f.t >= a - 0.05 && f.t <= b + 0.05).map(f => ({ t: +(f.t - a + clip.offset).toFixed(4), lm: f.lm }));
+          const rec = await saveFaceOn({ blob: clip.blob, frames: fr, ar, ts: r.ts, source: 'import', fileName: file.name, fileDate: file.lastModified, start: Math.max(0, fr[0]?.t ?? 0) });
+          if (rec) { r.saved++; P.session.push(rec); P.lastId = rec.id; }
+        }
+      } else if (stream) {
+        stream.flush();
+        for (let i = 0; i < pend.length && !state.cancelled; i++) {
+          const res = pend[i], ts = res.ts || 1; r.ts = ts;
+          if (Number.isFinite(res.metrics.faceAngle)) r.marker = true;
+          X.busy(`${label}${t.cutting(i + 1, pend.length)}`, (i + 0.5) / pend.length, cancel);
+          const a = Math.max(0, res.seg.times.address - 0.6 * ts), b = Math.min(dur, res.seg.times.finish + 0.8 * ts);
+          const clip = await cutClip(v, a, b, { quality: S.quality });
+          const rec = await saveOverhead({ blob: clip.blob, res, shift: clip.offset - a, ar, source: 'import', fileName: file.name, fileDate: file.lastModified });
+          if (rec) { r.saved++; P.session.push(rec); P.lastId = rec.id; }
+        }
+      }
+    } catch (err) { if (!state.cancelled) r.error = err.message; }
+    finally {
+      host.classList.add('hidden'); bctx.clearRect(0, 0, bov.width, bov.height);
+      v?.remove(); URL.revokeObjectURL(url);
+      renderResults($('#puRes'), null); renderSession(); renderList();
+    }
+    return r;
+  }
+
+  // ---------- last putt, session, list ----------
+  async function renderLast(rec) {
+    const th = await X.store.getThumb(rec.id), f = rec.faults[0] && puttFaultText(rec.faults[0].id, LG());
+    $('#puLast').innerHTML = `<div class="card last-swing" data-id="${rec.id}">${th ? `<img src="${URL.createObjectURL(th)}" alt="">` : ''}
+      <div><div><span class="score ${X.scoreClass(rec.score)}" style="position:static">${rec.score}</span> <b>${T().last}</b> · ${rec.view === 'overhead' ? T().viewO : T().viewF}</div>
+      <div class="muted small">${X.esc(puttLine(rec))}</div><div class="small muted">${f ? X.esc(f.title) : X.esc(T().walkGood)}</div></div></div>`;
+    $('#puLast .card').onclick = () => openViewer(rec.id);
+  }
+  const puttLine = rec => {
+    const m = rec.metrics, u = U(), bits = [];
+    if (Number.isFinite(m.rhythm)) bits.push(`${LG() === 'bg' ? 'Ритъм' : 'Rhythm'} ${fmtPutt('rhythm', m.rhythm, u)}`);
+    if (Number.isFinite(m.totalTime)) bits.push(fmtPutt('totalTime', m.totalTime, u));
+    if (Number.isFinite(m.faceAngle)) bits.push(`${LG() === 'bg' ? 'Лице' : 'Face'} ${fmtPutt('faceAngle', m.faceAngle, u)}`);
+    if (Number.isFinite(m.estDistance)) bits.push(`≈${fmtPutt('estDistance', m.estDistance, u)}`);
+    return bits.join(' · ');
+  };
+  function sessionStats() {
+    const s = P.session, c = puttConsistency(s);
+    const withRes = s.filter(r => r.result && r.result.length), made = withRes.filter(r => r.result.includes('made')).length;
+    const counts = {}; for (const r of s) for (const f of r.faults.slice(0, 2)) counts[f.id] = (counts[f.id] || 0) + 1;
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+    return { c, withRes: withRes.length, made, top: top && top[1] >= Math.max(2, s.length * 0.3) ? top[0] : null, topN: top ? top[1] : 0 };
+  }
+  function renderSession() {
+    const t = T(), s = P.session, bg = LG() === 'bg';
+    if (!s.length) { $('#puSummary').innerHTML = ''; return; }
+    const st = sessionStats(), lines = puttSessionText(st.c, { lang: LG() });
+    const ft = st.top ? puttFaultText(st.top, LG()) : null;
+    const f2 = v => Number.isFinite(v) ? (bg ? v.toFixed(2).replace('.', ',') : v.toFixed(2)) : '–';
+    $('#puSummary').innerHTML = `<div class="card"><div class="section-head"><b>${t.sessionH} · ${X.esc(t.seen(s.length))}</b><button class="btn small" id="puNew">${t.newSession}</button></div>
+      <div class="pu-stat"><div><b>${st.withRes ? Math.round(100 * st.made / st.withRes) + '%' : '–'}</b><span class="small muted">${t.made}${st.withRes ? ` (${st.made}/${st.withRes})` : ''}</span></div>
+        <div><b>${f2(st.c.rhythmMean)}${Number.isFinite(st.c.rhythmMean) ? ':1' : ''}</b><span class="small muted">${t.avgRhythm}</span></div>
+        <div><b>${Number.isFinite(st.c.totalTimeSd) ? '±' + f2(st.c.totalTimeSd) : '–'}</b><span class="small muted">${t.spread}</span></div></div>
+      ${lines.map(l => `<div class="small">${X.esc(l)}</div>`).join('')}
+      ${ft ? `<div class="cc-fix" style="margin-top:8px"><div class="cc-k">${t.topFault} (${st.topN}/${s.length})</div><b>${X.esc(ft.title)}</b><div class="fault-cue">“${X.esc(ft.cue)}”</div><div class="small"><b>${t.drill}:</b> ${X.esc(ft.drill)}</div></div>` : ''}
+      <button class="btn primary wide" id="puCoachS">${t.coachSession}</button></div>`;
+    $('#puNew').onclick = () => { P.session = []; P.lastId = null; $('#puCount').textContent = '0'; $('#puLast').innerHTML = ''; renderSession(); renderResults($('#puRes'), null); };
+    $('#puCoachS').onclick = () => speakSession(false);
+  }
+  function speakSession(short) {
+    const s = P.session; if (!s.length) return;
+    const st = sessionStats(), lines = puttSessionText(st.c, { lang: LG() });
+    const parts = [T().sessSaid(s.length), ...lines];
+    if (st.withRes) parts.push(LG() === 'bg' ? `Вкарани ${st.made} от ${st.withRes}.` : `Made ${st.made} of ${st.withRes}.`);
+    if (st.top) { const ft = puttFaultText(st.top, LG()); parts.push(`${T().topFault}: ${ft.title}. ${ft.cue}`); if (!short) parts.push(`${T().drill}: ${ft.drill}`); }
+    speak(parts.join(' '), { force: true });
+  }
+  async function renderList() {
+    if (!$('#tab-putt').classList.contains('active')) return;
+    const all = (await myPutts()).slice(0, 60), t = T();
+    $('#puStats').textContent = all.length ? t.seen(all.length) : '';
+    if (!all.length) { $('#puList').innerHTML = `<div class="card muted">${t.noPutts}</div>`; return; }
+    $('#puList').innerHTML = all.map(r => `<div class="putt-row" data-id="${r.id}"><img data-th="${r.id}" alt="">
+      <div><div><span class="score ${X.scoreClass(r.score)}" style="position:static">${r.score}</span> <b>${r.distance ? mTxt(r.distance, LG()) : ''}</b> ${r.result && r.result.length ? r.result.map(k => t.res[k]).join(' ') : ''}</div>
+      <div class="small muted">${X.esc(puttLine(r))}</div>
+      <div class="tag">${r.view === 'overhead' ? t.viewO : t.viewF}${r.source === 'import' ? ' · import' : ''} · ${new Date(r.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${r.sentAt ? ' · ✓ Claude' : ''}</div></div>
+      <span>${r.faults[0] ? '⚠︎' : '✓'}</span></div>`).join('');
+    $$('#puList .putt-row').forEach(el => el.onclick = () => openViewer(el.dataset.id));
+    for (const img of $$('#puList img[data-th]')) { const b = await X.store.getThumb(img.dataset.th); if (b) img.src = URL.createObjectURL(b); }
+  }
+
+  // ---------- send to Claude ----------
+  async function sendToClaude(all = false) {
+    const bg = LG() === 'bg', every = await myPutts();
+    if (!every.length) return X.toast(T().none);
+    const list = all ? every : every.filter(s => !s.sentAt);
+    if (!list.length) return X.toast(T().nothingNew, 4000);
+    const r3 = v => Math.round(v * 1000) / 1000;
+    const data = { app: 'golf-swing-coach', kind: 'putts', version: X.APP_VERSION, engine: PUTT_ENGINE, created: new Date().toISOString(), ua: navigator.userAgent,
+      golfer: { name: X.me().name, hand: S.hand, heightCm: S.heightCm, lang: LG() }, note: all ? 'all putts' : `only putts not sent before (${list.length} of ${every.length})`,
+      putts: list.map(({ frames, ...r }) => ({ ...r, frames: frames ? frames.map(f => ({ t: r3(f.t), lm: f.lm.map(r3) })) : undefined })) };
+    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const file = new File([blob], `${X.me().name.replace(/[^\p{L}\p{N}]+/gu, '-')}-${all ? 'all' : 'new'}-putts-${list.length}-${X.dayKey()}.json`, { type: 'application/json' });
+    X.shareFileWithTap(file, blob, async () => { const now = Date.now(); for (const s of list) { s.sentAt = now; await X.store.updateSwing(s); } renderList(); });
+    void bg;
+  }
+  $('#puSend').onclick = () => sendToClaude(false);
+
+  // ---------- viewer ----------
+  const pv = $('#pvVideo'), pc = $('#pvOverlay'), pctx = pc.getContext('2d');
+  const VW = { rec: null, url: null, raf: 0, speed: 0.5 };
+  const nearest = (fr, t) => { let lo = 0, hi = fr.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (fr[m].t < t) lo = m + 1; else hi = m; } return lo > 0 && Math.abs(fr[lo - 1].t - t) < Math.abs(fr[lo].t - t) ? lo - 1 : lo; };
+  async function openViewer(id) {
+    const rec = await X.store.getSwing(id), blob = await X.store.getVideo(id);
+    if (!rec || !blob) return X.toast('Putt not found');
+    VW.rec = rec; if (VW.url) URL.revokeObjectURL(VW.url); VW.url = URL.createObjectURL(blob); pv.src = VW.url;
+    $('#pviewer').classList.remove('hidden');
+    $('#pvTitle').textContent = `${T().putt} · ${rec.view === 'overhead' ? T().viewO : T().viewF} · ${new Date(rec.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+    $('#pvFav').textContent = rec.fav ? '★' : '☆';
+    await loaded(pv);
+    $('#pvStage').style.aspectRatio = `${pv.videoWidth} / ${pv.videoHeight}`;
+    pc.width = pv.videoWidth; pc.height = pv.videoHeight;
+    pv.currentTime = rec.start || 0; pv.playbackRate = VW.speed;
+    renderInfo();
+    cancelAnimationFrame(VW.raf); const d = () => { draw(); VW.raf = requestAnimationFrame(d); }; d();
+  }
+  const endT = rec => (rec.seg.times.finish ?? rec.seg.times.impact) + 0.6 * (rec.ts || 1);
+  function draw() {
+    const rec = VW.rec; if (!rec) return;
+    const t = pv.currentTime, w = pc.width, h = pc.height, lw = Math.max(3, w / 240);
+    if (!pv.paused && t > endT(rec)) pv.currentTime = rec.start || 0;
+    $('#pvScrub').value = Math.round((t - (rec.start || 0)) / Math.max(0.01, endT(rec) - (rec.start || 0)) * 1000);
+    pctx.clearRect(0, 0, w, h);
+    const lines = $('#pvLines').checked;
+    pctx.lineCap = 'round'; pctx.lineJoin = 'round';
+    if (rec.view === 'face-on' && rec.frames?.length) {
+      const fr = rec.frames, i = nearest(fr, t);
+      const hand = f => [(f.lm[45] + f.lm[48]) / 2 * w, (f.lm[46] + f.lm[49]) / 2 * h];
+      if (lines) {
+        const a = fr[nearest(fr, rec.seg.times.address)];
+        if (a) { const [hx] = hand(a); pctx.setLineDash([8, 7]); pctx.strokeStyle = 'rgba(255,255,255,.7)'; pctx.lineWidth = 2; pctx.beginPath(); pctx.moveTo(hx, 0); pctx.lineTo(hx, h); pctx.stroke(); pctx.setLineDash([]);
+          const nx = a.lm[0] * w, ny = a.lm[1] * h; pctx.strokeStyle = 'rgba(255,209,102,.8)'; pctx.beginPath(); pctx.arc(nx, ny, Math.max(10, Math.abs(a.lm[33] - a.lm[36]) * w * 0.35), 0, 7); pctx.stroke(); }
+        pctx.strokeStyle = '#FFD166'; pctx.lineWidth = lw; pctx.beginPath();
+        for (const f of fr) { if (f.t < rec.seg.times.address || f.t > Math.min(t, rec.seg.times.finish ?? t)) continue; const [x, y] = hand(f); pctx.lineTo(x, y); }
+        pctx.stroke();
+      }
+      if (Math.abs(fr[i].t - t) < 0.15 * (rec.ts || 1)) drawSkeleton(pctx, fr[i].lm, w, h, { width: lw });
+    } else if (rec.track) {
+      const tr = rec.track, b = tr.ball;
+      if (b && lines) {
+        const bx = b.x * w, by = b.y * h, L = Math.max(w, h);
+        pctx.setLineDash([10, 8]); pctx.strokeStyle = 'rgba(255,255,255,.7)'; pctx.lineWidth = 2;
+        pctx.beginPath(); pctx.moveTo(bx - tr.axis.x * L, by - tr.axis.y * L); pctx.lineTo(bx + tr.axis.x * L, by + tr.axis.y * L); pctx.stroke(); pctx.setLineDash([]);
+        pctx.strokeStyle = '#3DDC84'; pctx.lineWidth = lw * 0.7; pctx.beginPath(); pctx.arc(bx, by, b.r * w * 1.5, 0, 7); pctx.stroke();
+      }
+      if (lines) {
+        pctx.strokeStyle = '#FFD166'; pctx.lineWidth = lw; pctx.beginPath();
+        for (const p of tr.head) { if (p.t > t) break; if (p.t >= rec.seg.times.address - 0.05) pctx.lineTo(p.x * w, p.y * h); }
+        pctx.stroke();
+        pctx.strokeStyle = '#FF6BD6'; pctx.beginPath(); if (b) pctx.moveTo(b.x * w, b.y * h);
+        for (const p of tr.ballTrack) { if (p.t > t) break; pctx.lineTo(p.x * w, p.y * h); }
+        pctx.stroke();
+      }
+    }
+    let label = '';
+    let bestD = 0.04 * (rec.ts || 1);
+    for (const [k] of PUTT_POSITIONS) { const d = rec.seg.times[k] != null ? Math.abs(rec.seg.times[k] - t) : Infinity; if (d < bestD) { bestD = d; label = T().pos[k]; } }
+    $('#pvPos').textContent = label; $('#pvPos').style.display = label ? '' : 'none';
+  }
+  const seekTo = t => { pv.pause(); $('#pvPlay').textContent = T().play; pv.currentTime = Math.max(0, t); };
+  $('#pvPlay').onclick = () => { if (pv.paused) { pv.playbackRate = VW.speed; pv.play(); $('#pvPlay').textContent = T().pause; } else { pv.pause(); $('#pvPlay').textContent = T().play; } };
+  $('#pvPrev').onclick = () => seekTo(pv.currentTime - 1 / 30);
+  $('#pvNext').onclick = () => seekTo(pv.currentTime + 1 / 30);
+  $('#pvScrub').oninput = e => { const r = VW.rec; if (r) seekTo((r.start || 0) + (+e.target.value / 1000) * (endT(r) - (r.start || 0))); };
+  $$('#pvSpeeds .chip[data-s]').forEach(c => c.onclick = () => { VW.speed = +c.dataset.s; pv.playbackRate = VW.speed; $$('#pvSpeeds .chip[data-s]').forEach(x => x.classList.toggle('active', x === c)); });
+  $('#pvClose').onclick = () => { stopSpeaking(); pv.pause(); cancelAnimationFrame(VW.raf); $('#pviewer').classList.add('hidden'); renderList(); };
+  $('#pvFav').onclick = async () => { VW.rec.fav = !VW.rec.fav; await X.store.updateSwing(VW.rec); $('#pvFav').textContent = VW.rec.fav ? '★' : '☆'; };
+  $('#pvDelete').onclick = async () => {
+    if (!confirm(T().delQ)) return;
+    await X.store.deleteSwing(VW.rec.id); P.session = P.session.filter(r => r.id !== VW.rec.id);
+    $('#pviewer').classList.add('hidden'); renderSession(); renderList();
+  };
+  const statusOf = (k, v) => { if (PUTT_METRICS[k]) return puttStatus(k, v); const M = puttMeta(k); if (!M || M.ideal[1] >= 99) return 'na'; const [lo, hi] = M.ideal; if (v >= lo && v <= hi) return 'good'; return Math.abs(v < lo ? lo - v : v - hi) < (hi - lo) * 0.75 ? 'warn' : 'bad'; };
+  const ORDER = ['rhythm', 'totalTime', 'backTime', 'fwdTime', 'accel', 'faceAngle', 'pathAngle', 'startDir', 'impactPoint', 'ballSpeed', 'estDistance', 'strokeLen', 'backLen', 'throughLen', 'lenRatio', 'headMove', 'headLift', 'shoulderShare', 'shoulderRock', 'hipSway'];
+  function renderInfo() {
+    const rec = VW.rec, m = rec.metrics, u = U(), t = T(), bg = LG() === 'bg';
+    $('#pvPositions').innerHTML = PUTT_POSITIONS.map(([k], i) => rec.seg.times[k] != null ? `<button class="chip" data-k="${k}">${i + 1}. ${t.pos[k]}</button>` : '').join('');
+    $$('#pvPositions .chip').forEach(c => c.onclick = () => { seekTo(rec.seg.times[c.dataset.k]); $$('#pvPositions .chip').forEach(x => x.classList.toggle('active', x === c)); });
+    const cs = puttSummary(rec, u);
+    $('#pvCoach').innerHTML = `<div class="card coach-card"><div class="cc-row"><span class="cc-score ${X.scoreClass(rec.score)}">${rec.score}</span>
+      <div class="cc-meta"><b>${t.score}</b><span class="muted small">${bg ? 'Ритъм' : 'Rhythm'} ${Number.isFinite(m.rhythm) ? fmtPutt('rhythm', m.rhythm, u) : '–'} · ${t.rhythmGood}</span></div></div>
+      ${cs.good.length ? `<div class="cc-good">${cs.good.map(g => `<div>✅ ${X.esc(g)}</div>`).join('')}</div>` : ''}
+      ${cs.fix ? `<div class="cc-fix"><div class="cc-k">${t.fixFirst}</div><b>${X.esc(cs.fix.title)}</b><div class="small">${X.esc(cs.fix.line)}</div><div class="fault-cue">“${X.esc(cs.fix.cue)}”</div></div>` : `<div class="cc-good">👏 ${X.esc(t.noFault)}</div>`}
+      <button class="btn primary wide" id="pvWalk">${t.coachMe}</button></div>`;
+    $('#pvWalk').onclick = () => walk();
+    renderResults($('#pvRes'), rec);
+    $('#pvFaults').innerHTML = rec.faults.length ? rec.faults.map((f, i) => {
+      const F = puttFaultText(f.id, LG()), cls = f.severity > 0.6 ? 'sev-high' : f.severity < 0.25 ? 'sev-low' : '';
+      return `<div class="fault ${cls}" data-id="${f.id}"><div class="fault-title"><span>${i === 0 ? '① ' : ''}${X.esc(F.title)}</span></div>
+        <div class="fault-cue">“${X.esc(F.cue)}”</div><div class="why">${X.esc(F.why)}</div>
+        <ol class="small">${F.steps.map(s => `<li>${X.esc(s)}</li>`).join('')}</ol><div class="small"><b>${t.drill}:</b> ${X.esc(F.drill)}</div>
+        <div class="fault-actions"><button class="btn small primary" data-act="say">${t.listen}</button></div></div>`;
+    }).join('') : `<div class="card muted">${t.noFault}</div>`;
+    $$('#pvFaults .fault').forEach(el => el.querySelector('[data-act=say]').onclick = () => {
+      const F = puttFaultText(el.dataset.id, LG());
+      seekTo(rec.seg.times.impact);
+      speak(`${F.title}. ${F.why} ${F.steps.join(' ')} ${t.drill}: ${F.drill}`, { interrupt: true, force: true });
+    });
+    const keys = ORDER.filter(k => Number.isFinite(m[k]));
+    const bad = new Set(rec.faults.flatMap(f => FAULT_METRIC[f.id] || []));
+    $('#pvMetrics').innerHTML = `<table class="mtable">${keys.map(k => {
+      const st0 = statusOf(k, m[k]), st = bad.has(k) && st0 !== 'good' ? 'bad' : st0;
+      const approx = k === 'faceAngle' && rec.track?.marker?.fps && rec.track.marker.fps < 100 ? ` <span class="muted small">(${bg ? 'приблизително: снимайте Slo-Mo' : 'approx.: film Slo-Mo'})</span>` : '';
+      return `<tr data-k="${k}"><td><span class="dot ${st}"></span>${X.esc(puttMetricName(k, LG()))}${approx}</td><td class="v">${X.esc(fmtPutt(k, m[k], u))}</td><td class="i">${X.esc(puttIdeal(k, u))}</td></tr>
+        <tr class="mexp hidden" data-exp="${k}"><td colspan="3">${X.esc(puttMetricWhat(k, LG()))}</td></tr>`;
+    }).join('')}</table><p class="muted small">${t.tapRow} ${X.esc(t.cmNote(u.heightCm))}</p>`;
+    $$('#pvMetrics tr[data-k]').forEach(tr => tr.onclick = () => {
+      const ex = $(`#pvMetrics tr[data-exp="${tr.dataset.k}"]`); ex.classList.toggle('hidden');
+      if (!ex.classList.contains('hidden')) speak(`${puttMetricName(tr.dataset.k, LG())}. ${fmtPutt(tr.dataset.k, m[tr.dataset.k], { ...u, speech: true })}. ${puttMetricWhat(tr.dataset.k, LG())}`, { interrupt: true, force: true });
+    });
+  }
+  // short voice walkthrough: top (rhythm), impact (the fix), finish (drill)
+  async function walk() {
+    const rec = VW.rec, m = rec.metrics, u = U(), bg = LG() === 'bg';
+    stopSpeaking(); unlockVoice();
+    const cap = x => { const c = $('#pvCaption'); c.textContent = x || ''; c.classList.toggle('hidden', !x); };
+    const line = async (tm, text) => { if (tm != null) seekTo(tm); cap(text); const t0 = performance.now(); await speak(text, { force: true }); const left = text.split(/\s+/).length * 280 + 500 - (performance.now() - t0); if (left > 0) await new Promise(r => setTimeout(r, left)); };
+    const cs = puttSummary(rec, u);
+    await line(rec.seg.times.address, bg ? 'Стойка. Гледам главата, раменете и ръцете.' : 'Address. I watch your head, shoulders and hands.');
+    if (Number.isFinite(m.backTime)) await line(rec.seg.times.top, bg ? `Горе. Замахът назад отне ${fmtPutt('backTime', m.backTime, { ...u, speech: true })}.` : `Top. Your backstroke took ${fmtPutt('backTime', m.backTime, { ...u, speech: true })}.`);
+    if (Number.isFinite(m.rhythm)) await line(rec.seg.times.impact, bg ? `Удар. Ритъмът е ${fmtPutt('rhythm', m.rhythm, { ...u, speech: true })}. Добре е около 2 към 1.` : `Impact. Your rhythm is ${fmtPutt('rhythm', m.rhythm, { ...u, speech: true })}. Good is about 2 to 1.`);
+    for (const g of cs.good) await line(null, g);
+    if (cs.fix) { const F = puttFaultText(cs.fix.id, LG()); await line(rec.seg.times.impact, `${F.title}. ${F.why}`); await line(rec.seg.times.finish, `${F.steps.join(' ')} ${T().drill}: ${F.drill}`); }
+    else await line(rec.seg.times.finish, T().noFault);
+    cap('');
+  }
+
+  // ---------- public ----------
+  function onShow() { applyText(); renderList(); renderSession(); }
+  function onProfile() { P.session = []; P.lastId = null; $('#puLast').innerHTML = ''; $('#puImportReport').innerHTML = ''; $('#puCount').textContent = '0'; renderSession(); renderList(); }
+  applyText();
+  $$('#puView .chip').forEach(x => x.classList.toggle('active', x.dataset.v === P.view));
+  return { onShow, onProfile, stop: () => stop(true), isOn: () => P.on, applyText, sendAll: () => sendToClaude(true),
+    _test: { saveFaceOn: async o => { const r = await saveFaceOn(o); if (r) await afterPutt(r); return r; }, openViewer } }; // test hook
+}

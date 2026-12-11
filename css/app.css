@@ -126,7 +126,7 @@ main { padding: 12px 14px 20px; max-width: 760px; margin: 0 auto; }
 .form select, .form input[type=range] { width: 100%; font: inherit; padding: 10px; border-radius: 10px; background: var(--bg2); color: var(--text); border: 1px solid var(--line); accent-color: var(--accent); }
 
 /* tabbar */
-.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(4, 1fr);
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(5, 1fr);
   background: rgba(8,20,15,.96); border-top: 1px solid var(--line); padding: 6px 4px calc(6px + var(--safe-b)); backdrop-filter: blur(10px); }
 .tabbar button { background: none; border: 0; color: var(--muted); font: inherit; font-size: 11px; font-weight: 600; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; }
 .tabbar button span { font-size: 19px; line-height: 1; } .tabbar button.active { color: var(--accent); }
@@ -189,3 +189,18 @@ main { padding: 12px 14px 20px; max-width: 760px; margin: 0 auto; }
 .golfer.active { border-color: var(--accent); }
 .golfer .gname { flex: 1; } .golfer .gname b { display: block; font-size: 17px; }
 .golfer .avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--bg2); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 18px; color: var(--accent); }
+/* putting */
+.pu-session { display: grid; gap: 8px; }
+.pu-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pu-row > .muted { min-width: 74px; }
+.filters.tight { margin: 0; padding: 0; flex-wrap: wrap; overflow: visible; gap: 6px; }
+.filters.tight .chip { padding: 6px 10px; font-size: 13px; }
+.chip.res-made.active { background: var(--good, #3DDC84); border-color: var(--good, #3DDC84); }
+.chip.res-miss.active { background: var(--warn, #FFB020); border-color: var(--warn, #FFB020); color: #111; }
+.chip.on { background: var(--accent); color: #04140B; border-color: var(--accent); }
+.putt-row { display: grid; grid-template-columns: 74px 1fr auto; gap: 10px; align-items: center; padding: 8px; border-radius: 12px; background: var(--bg2); margin-bottom: 8px; }
+.putt-row img { width: 74px; height: 74px; object-fit: cover; border-radius: 9px; background: #000; }
+.putt-row .tag { font-size: 11px; color: var(--muted); }
+.pu-stat { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0; }
+.pu-stat div { background: var(--bg2); border-radius: 10px; padding: 8px; text-align: center; }
+.pu-stat b { display: block; font-size: 18px; }

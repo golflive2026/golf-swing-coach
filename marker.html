@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Putter marker · Swing Coach</title>
+<style>
+  body { font: 15px/1.45 -apple-system, system-ui, sans-serif; margin: 0; padding: 18px; color: #111; background: #fff; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  .row { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-end; margin: 18px 0; }
+  .m { text-align: center; font-size: 12px; }
+  .m svg { display: block; margin: 0 auto 6px; }
+  .ruler { width: 50mm; border-top: 2px solid #000; position: relative; margin: 6px 0 2px; }
+  .ruler::before, .ruler::after { content: ''; position: absolute; top: -6px; height: 10px; border-left: 2px solid #000; }
+  .ruler::before { left: 0; } .ruler::after { right: 0; }
+  .note { background: #f3f6f4; border-radius: 10px; padding: 10px 14px; }
+  ol { padding-left: 20px; } li { margin: 4px 0; }
+  .bar { display: flex; gap: 8px; margin: 10px 0; }
+  button { font: inherit; padding: 8px 14px; border-radius: 9px; border: 1px solid #0B1F17; background: #0B1F17; color: #fff; }
+  button.alt { background: #fff; color: #0B1F17; }
+  @media print { .noprint { display: none !important; } body { padding: 0; } .note { background: none; padding: 0; } }
+</style>
+</head>
+<body>
+<div class="noprint bar"><button onclick="print()" id="bPrint">🖨 Print</button><button class="alt" id="bLang">Български</button><button class="alt" onclick="location.href='./'" id="bBack">◀︎ App</button></div>
+<h1 id="h">Putter marker (for face angle)</h1>
+<p id="p1">Print at <b>100 % size</b> (turn off "fit to page"). Check the line below with a ruler: it must be exactly 5 cm.</p>
+<div class="ruler"></div><div class="m" id="rl">5 cm</div>
+<div class="row" id="markers"></div>
+<div class="note">
+  <ol id="steps">
+    <li>Cut out <b>one</b> marker with its white edge. Use 40 mm on a mallet putter, 30 mm on a blade.</li>
+    <li>Tape it flat on <b>top</b> of the putter head, behind the face. Any rotation is fine. Do not cover it with shiny tape.</li>
+    <li>Put the phone on a tripod or an overhead arm, <b>about 1 m above</b> the ball, looking straight down. Ball, putter and 30 cm in front of the ball must be in the picture.</li>
+    <li>Film with the iPhone <b>Slo-Mo</b> camera (240 fps is best), in good light, then use <b>Import</b> in the 🎯 Putting tab. Live overhead capture also works, but the face angle needs slow motion.</li>
+    <li>The app finds the ball, the putter and the marker. It measures face angle at impact, path, start direction, stroke length, rhythm and ball speed.</li>
+  </ol>
+</div>
+<script src="vendor/aruco/cv.js"></script>
+<script src="vendor/aruco/aruco.js"></script>
+<script src="vendor/aruco/aruco_4x4_1000.js"></script>
+<script type="module">
+  import { markerSVG } from './js/marker.js';
+  const T = {
+    en: { h: 'Putter marker (for face angle)', p1: 'Print at <b>100 % size</b> (turn off "fit to page"). Check the line below with a ruler: it must be exactly 5 cm.', print: '🖨 Print', lang: 'Български', back: '◀︎ App',
+      steps: null, size: mm => `${mm} mm` },
+    bg: { h: 'Маркер за патера (за ъгъла на лицето)', p1: 'Отпечатайте в <b>100 % размер</b> (изключете „побери в страницата“). Проверете линията с линийка: трябва да е точно 5 см.', print: '🖨 Печат', lang: 'English', back: '◀︎ Приложение',
+      steps: ['Изрежете <b>един</b> маркер с бялата рамка. 40 мм за mallet патер, 30 мм за blade.',
+        'Залепете го плоско <b>отгоре</b> на главата на патера, зад лицето. Ъгълът няма значение. Не го покривайте с лъскаво тиксо.',
+        'Сложете телефона на статив или рамо <b>около 1 м над</b> топката, гледащ право надолу. Топката, патерът и 30 см пред топката трябва да се виждат.',
+        'Снимайте с <b>Slo-Mo</b> камерата на iPhone (240 fps е най-добре), на добра светлина, после <b>Внеси</b> в раздел 🎯 Пат. Работи и запис на живо отгоре, но за ъгъла на лицето е нужно забавено видео.',
+        'Приложението намира топката, патера и маркера. Измерва ъгъла на лицето при удара, пътя, посоката на тръгване, дължината на замаха, ритъма и скоростта на топката.'], size: mm => `${mm} мм` },
+  };
+  const enSteps = [...document.querySelectorAll('#steps li')].map(li => li.innerHTML);
+  let lang = (new URLSearchParams(location.search).get('lang')) || (JSON.parse(localStorage.getItem('gsc-settings') || '{}').lang) || 'en';
+  function render() {
+    const L = T[lang] || T.en;
+    document.documentElement.lang = lang;
+    document.getElementById('h').textContent = L.h; document.getElementById('p1').innerHTML = L.p1;
+    document.getElementById('bPrint').textContent = L.print; document.getElementById('bLang').textContent = L.lang; document.getElementById('bBack').textContent = L.back;
+    document.getElementById('rl').textContent = lang === 'bg' ? '5 см' : '5 cm';
+    document.getElementById('steps').innerHTML = (L.steps || enSteps).map(s => `<li>${s}</li>`).join('');
+    document.getElementById('markers').innerHTML = [30, 40, 50].map(mm => `<div class="m">${markerSVG(window.AR, mm)}${L.size(mm)}</div>`).join('');
+  }
+  document.getElementById('bLang').onclick = () => { lang = lang === 'bg' ? 'en' : 'bg'; render(); };
+  render();
+</script>
+</body>
+</html>

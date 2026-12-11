@@ -81,6 +81,43 @@
     <div class="section-head"><h2 data-t="hCoach">Your coach</h2></div>
     <div id="coachBody"></div>
   </section>
+
+  <!-- PUTTING -->
+  <section id="tab-putt" class="tab">
+    <div class="section-head"><h2 id="puH">Putting coach</h2><span id="puStats" class="muted"></span></div>
+    <div class="filters" id="puView">
+      <button class="chip active" data-v="face-on" id="puVF">🧍 Face-on (body)</button>
+      <button class="chip" data-v="overhead" id="puVO">⬇️ Overhead (putter + ball)</button>
+    </div>
+    <div class="stage" id="puStage">
+      <video id="puCam" playsinline muted autoplay></video>
+      <canvas id="puOverlay"></canvas>
+      <div class="stage-empty" id="puEmpty"><div class="big" id="puEmptyIcon">📱 ⟶ 🧍</div><p id="puEmptyText"></p></div>
+      <div class="pill" id="puPill">Camera off</div>
+      <div class="counter hidden" id="puCount">0</div>
+      <button class="flip-btn" id="puFlip" aria-label="Switch camera">⟲</button>
+      <div class="track-info" id="puInfo"></div>
+    </div>
+    <div class="actions">
+      <button id="puCamBtn" class="btn primary">Start camera</button>
+      <label class="btn secondary"><span id="puImpT">Import video</span><input type="file" accept="video/*" id="puImport" multiple hidden></label>
+    </div>
+    <div class="card pu-session">
+      <div class="pu-row"><span class="muted small" id="puDistL">Distance</span><div class="filters tight" id="puDist"></div></div>
+      <div class="pu-row"><span class="muted small" id="puResL">Last putt</span><div class="filters tight" id="puRes"></div></div>
+      <div class="pu-row"><button class="chip" id="puMetro">🎵 Metronome</button>
+        <button class="chip" id="puTimeMinus">−</button><span id="puTime" class="small">0.90 s</span><button class="chip" id="puTimePlus">+</button></div>
+      <div class="pu-row hidden" id="puStimpRow"><span class="muted small" id="puStimpL">Green speed (Stimp)</span>
+        <select id="puStimp"><option value="7">7 (slow)</option><option value="8">8</option><option value="9">9</option><option value="10" selected>10 (medium)</option><option value="11">11</option><option value="12">12 (fast)</option><option value="13">13</option></select></div>
+    </div>
+    <div id="puImportReport"></div>
+    <div id="puLast"></div>
+    <div id="puSummary"></div>
+    <button class="btn primary wide" id="puSend">📤 Send new putts to Claude</button>
+    <div class="section-head"><h3 id="puListH">Your putts</h3></div>
+    <div id="puList"></div>
+    <details class="card setup" id="puHow"><summary id="puHowS">How to film putts</summary><div id="puHowBody"></div></details>
+  </section>
 </main>
 
 <nav class="tabbar">
@@ -88,6 +125,7 @@
   <button data-tab="library"><span>▤</span><i data-t="tLibrary">Library</i></button>
   <button data-tab="progress"><span>📈</span><i data-t="tProgress">Progress</i></button>
   <button data-tab="coach"><span>🎙</span><i data-t="tCoach">Coach</i></button>
+  <button data-tab="putt"><span>🎯</span><i data-t="tPutt">Putting</i></button>
 </nav>
 
 <!-- SWING VIEWER -->
@@ -139,6 +177,43 @@
     <div class="vfooter">
       <button class="btn secondary" id="vShare" data-t="share">Send to Claude for a deep review</button>
       <button class="btn danger" id="vDelete" data-t="del">Delete swing</button>
+    </div>
+  </div>
+</div>
+
+<!-- PUTT VIEWER -->
+<div class="sheet hidden" id="pviewer">
+  <div class="sheet-head">
+    <button class="icon-btn" id="pvClose" aria-label="Close">✕</button>
+    <div class="sheet-title" id="pvTitle">Putt</div>
+    <button class="icon-btn" id="pvFav" aria-label="Save">☆</button>
+  </div>
+  <div class="sheet-body">
+    <div class="vstage" id="pvStage">
+      <video id="pvVideo" playsinline muted loop></video>
+      <canvas id="pvOverlay"></canvas>
+      <div class="pos-label" id="pvPos"></div>
+      <div class="v-caption hidden" id="pvCaption"></div>
+    </div>
+    <input type="range" id="pvScrub" min="0" max="1000" value="0" class="scrub">
+    <div class="vcontrols">
+      <button class="btn small" id="pvPrev">◀︎</button>
+      <button class="btn small primary" id="pvPlay">Play</button>
+      <button class="btn small" id="pvNext">▶︎</button>
+    </div>
+    <div class="speeds" id="pvSpeeds">
+      <button class="chip" data-s="1">1×</button><button class="chip active" data-s="0.5">½×</button><button class="chip" data-s="0.25">¼×</button><button class="chip" data-s="0.1">⅒×</button>
+      <label class="chip toggle"><input type="checkbox" id="pvLines" checked> <span id="pvLinesL">lines</span></label>
+    </div>
+    <div class="positions" id="pvPositions"></div>
+    <div id="pvCoach"></div>
+    <div class="pu-row"><span class="muted small" id="pvResL">Result</span><div class="filters tight" id="pvRes"></div></div>
+    <h3 id="pvFixH">What to fix</h3>
+    <div id="pvFaults"></div>
+    <h3 id="pvMeasH">Measurements</h3>
+    <div id="pvMetrics"></div>
+    <div class="vfooter">
+      <button class="btn danger" id="pvDelete">Delete putt</button>
     </div>
   </div>
 </div>
