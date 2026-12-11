@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0B1F17">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Swing Coach">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+<title>Swing Coach</title>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">⛳</span> Swing Coach</div>
+  <button class="icon-btn" id="btnSettings" aria-label="Settings">⚙︎</button>
+</header>
+
+<main>
+  <!-- RECORD -->
+  <section id="tab-record" class="tab active">
+    <div class="stage" id="stage">
+      <video id="cam" playsinline muted autoplay></video>
+      <canvas id="camOverlay"></canvas>
+      <div class="stage-empty" id="stageEmpty">
+        <div class="big">📱 ⟶ 🏌️</div>
+        <p>Prop your phone about 3 m away at hip height.<br>Whole body + club in frame.</p>
+      </div>
+      <div class="pill" id="statusPill">Camera off</div>
+      <div class="counter hidden" id="swingCounter">0</div>
+      <div class="rec-dot hidden" id="recDot">● REC</div>
+    </div>
+    <div class="actions">
+      <button id="btnCam" class="btn primary">Start camera</button>
+      <label class="btn secondary">Import video<input type="file" accept="video/*" id="fileImport" hidden></label>
+    </div>
+    <div id="lastSwing"></div>
+    <details class="card setup">
+      <summary>How to film (1–3 angles)</summary>
+      <ol>
+        <li><b>Face-on</b> (best for sway, turn, tempo, weight shift): phone straight in front of your chest, about 3 m away, at hip height.</li>
+        <li><b>Down-the-line</b> (best for <b>shanks</b>, early extension, posture, distance from ball): phone behind you, on the line of your hands pointing at the target, about 3 m back.</li>
+        <li>Portrait or landscape both work. Head, feet <i>and</i> club must be in frame the whole swing.</li>
+        <li>Just hit balls. Recording starts when you settle at address and stops after your finish. Only real swings are kept.</li>
+        <li>For true slow motion: film with the iPhone <b>Slo-Mo</b> camera, then <b>Import video</b>. I find every swing in the long video, cut it from address to finish and compress it.</li>
+        <li>Several phones? Run the app on each one. Every swing is tagged with its angle.</li>
+      </ol>
+    </details>
+  </section>
+
+  <!-- LIBRARY -->
+  <section id="tab-library" class="tab">
+    <div class="section-head"><h2>Swing library</h2><span id="libStats" class="muted"></span></div>
+    <div class="filters" id="libFilters">
+      <button class="chip active" data-f="all">All</button>
+      <button class="chip" data-f="face-on">Face-on</button>
+      <button class="chip" data-f="down-the-line">Down-the-line</button>
+      <button class="chip" data-f="fav">★ Saved</button>
+    </div>
+    <div id="libList"></div>
+  </section>
+
+  <!-- PROGRESS -->
+  <section id="tab-progress" class="tab">
+    <div class="section-head"><h2>Progress</h2><span id="progStats" class="muted"></span></div>
+    <div id="progBody"></div>
+  </section>
+
+  <!-- COACH -->
+  <section id="tab-coach" class="tab">
+    <div class="section-head"><h2>Your coach</h2></div>
+    <div id="coachBody"></div>
+  </section>
+</main>
+
+<nav class="tabbar">
+  <button data-tab="record" class="active"><span>●</span>Record</button>
+  <button data-tab="library"><span>▤</span>Library</button>
+  <button data-tab="progress"><span>📈</span>Progress</button>
+  <button data-tab="coach"><span>🎙</span>Coach</button>
+</nav>
+
+<!-- SWING VIEWER -->
+<div class="sheet hidden" id="viewer">
+  <div class="sheet-head">
+    <button class="icon-btn" id="vClose" aria-label="Close">✕</button>
+    <div class="sheet-title" id="vTitle">Swing</div>
+    <button class="icon-btn" id="vFav" aria-label="Save">☆</button>
+  </div>
+  <div class="sheet-body">
+    <div class="vstage" id="vStage">
+      <video id="vVideo" playsinline muted loop></video>
+      <canvas id="vOverlay"></canvas>
+      <div class="pos-label" id="vPos"></div>
+    </div>
+    <input type="range" id="vScrub" min="0" max="1000" value="0" class="scrub">
+    <div class="vcontrols">
+      <button class="btn small" id="vPrev">◀︎ frame</button>
+      <button class="btn small primary" id="vPlay">Play</button>
+      <button class="btn small" id="vNext">frame ▶︎</button>
+    </div>
+    <div class="speeds" id="vSpeeds">
+      <button class="chip" data-s="1">1×</button><button class="chip" data-s="0.5">½×</button>
+      <button class="chip active" data-s="0.25">¼×</button><button class="chip" data-s="0.1">⅒×</button>
+      <label class="chip toggle"><input type="checkbox" id="vRefs" checked> lines</label>
+      <label class="chip toggle"><input type="checkbox" id="vSkel" checked> skeleton</label>
+    </div>
+    <h3>Positions</h3>
+    <div class="positions" id="vPositions"></div>
+    <div id="vSummary"></div>
+    <h3>What to fix</h3>
+    <div id="vFaults"></div>
+    <h3>Measurements</h3>
+    <div id="vMetrics"></div>
+    <div class="vfooter">
+      <button class="btn secondary" id="vShare">Send to Claude for a deep review</button>
+      <button class="btn danger" id="vDelete">Delete swing</button>
+    </div>
+  </div>
+</div>
+
+<!-- VOICE LESSON -->
+<div class="sheet hidden" id="lesson">
+  <div class="sheet-head">
+    <button class="icon-btn" id="lClose" aria-label="Close">✕</button>
+    <div class="sheet-title" id="lTitle">Lesson</div>
+    <span></span>
+  </div>
+  <div class="sheet-body lesson-body">
+    <div class="lesson-progress" id="lProg"></div>
+    <div class="lesson-card">
+      <div class="lesson-h" id="lHead"></div>
+      <div class="lesson-t" id="lText"></div>
+    </div>
+    <div class="lesson-ctrl">
+      <button class="btn" id="lBack">◀︎ Back</button>
+      <button class="btn" id="lRepeat">↻ Repeat</button>
+      <button class="btn primary" id="lNext">Next ▶︎</button>
+    </div>
+    <button class="btn secondary wide" id="lAuto">▶︎ Talk me through all steps</button>
+    <button class="btn wide" id="lPractice">Practice now: record with this focus</button>
+  </div>
+</div>
+
+<!-- SETTINGS -->
+<div class="sheet hidden" id="settings">
+  <div class="sheet-head">
+    <button class="icon-btn" id="sClose" aria-label="Close">✕</button>
+    <div class="sheet-title">Settings</div><span></span>
+  </div>
+  <div class="sheet-body">
+    <div class="form">
+      <label>I play <select id="setHand"><option value="R">Right-handed</option><option value="L">Left-handed</option></select></label>
+      <label>Voice coach <select id="setVoiceOn"><option value="1">On</option><option value="0">Off</option></select></label>
+      <label>After each swing say <select id="setCue"><option value="short">Just the one fix</option><option value="detailed">Score, tempo and fix</option><option value="off">Nothing</option></select></label>
+      <label>Voice <select id="setVoice"></select></label>
+      <label>Voice speed <input type="range" id="setRate" min="0.7" max="1.3" step="0.05"></label>
+      <label>Camera <select id="setCamera"><option value="environment">Back camera</option><option value="user">Front (selfie) camera</option></select></label>
+      <label>Camera frame rate <select id="setFps"><option value="60">60 fps (smoother, if supported)</option><option value="30">30 fps</option></select></label>
+      <label>Clip quality <select id="setQuality"><option value="low">Small (~1 MB/swing)</option><option value="med">Balanced (~1.5 MB)</option><option value="high">High (~3 MB)</option></select></label>
+      <label>Body-tracking model <select id="setModel"><option value="lite">Fast (recommended on phone)</option><option value="full">Accurate (slower)</option></select></label>
+    </div>
+    <div class="card">
+      <div id="storageInfo" class="muted"></div>
+      <button class="btn secondary wide" id="btnExport">Export all swing data (JSON)</button>
+      <button class="btn danger wide" id="btnClear">Delete all swings</button>
+    </div>
+    <p class="muted small">Everything runs on your phone. Videos and data never leave it unless you share them. Body tracking: Google MediaPipe Pose (Apache 2.0).</p>
+  </div>
+</div>
+
+<div class="modal hidden" id="busy">
+  <div class="busy-box"><div class="spinner"></div><p id="busyText">Working…</p><div class="pbar"><div id="busyBar"></div></div>
+  <button class="btn small" id="busyCancel">Cancel</button></div>
+</div>
+<div id="toast"></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

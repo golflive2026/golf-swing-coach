@@ -1,0 +1,16 @@
+{
+  "name": "Golf Swing Coach",
+  "short_name": "Swing Coach",
+  "description": "Auto-capture golf swing analyzer with a voice coach.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#08140F",
+  "theme_color": "#0B1F17",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
