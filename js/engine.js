@@ -318,7 +318,8 @@ export function analyze(frames, ar, seg, { hand = 'R' } = {}) {
                              : { s: LM.ls, e: LM.le, w: LM.lw, h: LM.lh, k: LM.lk, a: LM.la };
   const P = (i, lm) => at(i, lm);
   // is a landmark really in view at frame i (not guessed off-screen / hidden)?
-  const seen = (i, ...ids) => i != null && ids.every(id => { const p = P(i, id); return p.v >= 0.45 && p.y > 0 && p.y < 1 && p.x > 0 && p.x < ar; });
+  const seenV = (thr, i, ...ids) => i != null && ids.every(id => { const p = P(i, id); return p.v >= thr && p.y > 0 && p.y < 1 && p.x > 0 && p.x < ar; });
+  const seen = (i, ...ids) => seenV(0.45, i, ...ids);
   const mids = i => ({
     sh: mid(P(i, LM.ls), P(i, LM.rs)), hp: mid(P(i, LM.lh), P(i, LM.rh)),
     hands: mid(P(i, LM.lw), P(i, LM.rw)), nose: P(i, LM.nose),
@@ -377,7 +378,7 @@ export function analyze(frames, ar, seg, { hand = 'R' } = {}) {
     const bdir = Math.sign(ref.hands.x - ref.hp.x) || 1; // +1 = toward ball
     const spine = M => Math.atan2(Math.abs(M.sh.x - M.hp.x), M.hp.y - M.sh.y) * DEG;
     const knee = (i, s) => angle(P(i, s.h), P(i, s.k), P(i, s.a));
-    const legs = (i, s) => seen(i, s.k, s.a);
+    const legs = (i, s) => seenV(0.25, i, s.k, s.a); // knees/ankles often get low visibility scores even when in view
     if (hasA) {
       m.spineAddress = spine(A);
       m.handsReach = (A.hands.x - A.sh.x) * bdir / T;
