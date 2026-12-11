@@ -71,6 +71,30 @@ function playFrames(v, until, cb) {
   });
 }
 
+// Slow-motion exports can be 2x, 4x or 8x. Try each and keep the one where most swings are found
+// and the real downswing time is believable.
+export function pickTimeScale(frames, ar, prefer = null) {
+  // videos from one import usually share the same slow-motion speed: use it if it fits
+  if (prefer) {
+    const found = findSwings(frames, ar, { ts: prefer });
+    if (found.length) {
+      const ds = found.map(f => (f.times.impact - f.times.top) / prefer).sort((a, b) => a - b);
+      const med = ds[ds.length >> 1];
+      if (med >= 0.15 && med <= 0.5) return { swings: found, ts: prefer, err: Math.abs(med - 0.28) };
+    }
+  }
+  let best = { swings: [], ts: 1, err: Infinity };
+  for (const s of [1, 2, 4, 8]) {
+    const found = findSwings(frames, ar, { ts: s });
+    if (!found.length) continue;
+    const ds = found.map(f => (f.times.impact - f.times.top) / s).sort((a, b) => a - b);
+    const med = ds[ds.length >> 1];
+    const err = Math.abs(med - 0.28) + (med < 0.18 || med > 0.45 ? 1 : 0);
+    if (found.length > best.swings.length || (found.length === best.swings.length && err < best.err)) best = { swings: found, ts: s, err };
+  }
+  return best;
+}
+
 // Pass 1: track the whole video, then find swings.
 // iPhone Safari only decodes frames for a video that is playing, so we PLAY it, slowed down
 // as much as needed for the phone's tracking speed to keep up (aiming for every frame), and
@@ -136,15 +160,9 @@ export async function scanVideo(file, pose, opts = {}) {
       }
     }
     const ar = v.videoWidth / v.videoHeight;
-    // most swings wins; on a tie, the time scale whose downswing is closest to a real ~0.3 s
-    let swings = [], ts = 1, bestErr = Infinity;
-    for (const s of [1, 2, 4, 8]) {
-      const found = findSwings(frames, ar, { ts: s });
-      if (!found.length) continue;
-      const ds = found.map(f => (f.times.impact - f.times.top) / s).sort((a, b) => a - b);
-      const err = Math.abs(ds[ds.length >> 1] - 0.3);
-      if (found.length > swings.length || (found.length === swings.length && err < bestErr)) { swings = found; ts = s; bestErr = err; }
-    }
+    // most swings wins; on a tie, the time scale that gives a realistic downswing (0.18-0.45 s, ~0.28 typical)
+    const pick = pickTimeScale(frames, ar, opts.preferTs || null);
+    const swings = pick.swings, ts = pick.ts;
     Object.assign(info, { seen, tracked: frames.length, detectMs: Math.round(ema), size: [v.videoWidth, v.videoHeight], readyState: v.readyState });
     return { url, video: v, ar, ts, swings, frames, duration: dur, coverage: seen ? Math.round(100 * frames.length / seen) : 0, info };
   } catch (e) {

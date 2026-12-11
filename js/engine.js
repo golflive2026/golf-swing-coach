@@ -164,14 +164,16 @@ function segmentFull(S, topGuess, ts) {
   let address = takeaway;
   for (let k = takeaway; k >= r0 && t[takeaway] - t[k] <= 0.5 * ts; k--) if (spd[k] <= spdCut && dist(hands[k], A) / T < 0.1) { address = k; if (t[takeaway] - t[k] >= 0.15 * ts) break; }
   for (let k = takeaway; k < n && t[k] <= t[topGuess] + 0.3 * ts; k++) if (h[k] > h[top]) top = k;
-  const tp = refineTop(S, top, takeaway, lowB, ts);
-  top = tp.top;
-  if (t[top] - t[k1] > 1.5 * ts) return null; // hands sat high for long: a held finish, not a backswing
   const hA = h[address];
   const rng = h[top] - hA;
   if (rng < 0.8) return null;
   const imp = findImpact(S, top, hA, rng, ts);
   if (!imp) return null;
+  const tp = transition(S, top, takeaway, imp.impactLow);
+  // hands sat high for long before this point: a held finish, not a backswing. Measured to where the hands
+  // ARRIVE at the top, so a long stop at the top (a real swing fault) does not hide the swing.
+  if (t[tp.topArrive] - t[k1] > 1.5 * ts) return null;
+  top = tp.top;
   // a real address is still and at about impact height (rejects clips that start mid-backswing)
   let peakDown = 0;
   for (let k = top; k <= imp.impactLow; k++) peakDown = Math.max(peakDown, spd[k]);
@@ -209,10 +211,10 @@ function segmentPartial(S, topGuess, ts) {
   for (let k = top + 1; k < n && t[k] - t[top] <= 1.0 * ts; k++) lowA = Math.min(lowA, h[k]);
   const rng = h[top] - lowA;
   if (!(rng >= 0.8)) return null;
-  const tp = refineTop(S, top, r0, lowA, ts);
-  top = tp.top;
   const imp = findImpact(S, top, lowA, rng, ts);
   if (!imp) return null;
+  const tp = transition(S, top, r0, imp.impactLow);
+  top = tp.top;
   // the clip must really be missing the address: no low AND still hands before the top
   let peakDown = 0;
   for (let k = top; k <= imp.impactLow; k++) peakDown = Math.max(peakDown, S.spd[k]);
@@ -250,22 +252,24 @@ function timesOf(t, pos) {
   return out;
 }
 
-// Top = start of the downswing: the last slow frame on the high plateau before the hands
-// accelerate down (the club is still setting while the hands hover, so this matches the club's
-// top better than the hands' highest point). Hover time is reported as "pause at top".
-function refineTop(S, top, from, lowRef, ts) {
-  const { t, h, spd, n } = S;
-  const hi = h[top] - 0.15 * (h[top] - lowRef);
-  let a = top, b = top;
-  while (a > from && h[a - 1] >= hi) a--;
-  while (b < n - 1 && h[b + 1] >= hi) b++;
-  let peak = 0, minS = Infinity;
-  for (let k = b; k < n && t[k] - t[b] <= 1.0 * ts; k++) peak = Math.max(peak, spd[k]);
-  for (let k = a; k <= b; k++) minS = Math.min(minS, spd[k]);
-  const thr = Math.max(2 * minS, 0.15 * peak);
-  let last = -1, first = -1;
-  for (let k = a; k <= b; k++) if (spd[k] <= thr) { if (first < 0) first = k; last = k; }
-  return last >= 0 ? { top: last, topArrive: first } : { top, topArrive: top };
+// Top = start of the downswing. Work BACK from impact along the fast downswing to the last
+// moment the hands were slow and still high. This copes with hands that hover and wobble at the
+// top (a long stop), and matches the club's top better than the hands' highest point.
+// topArrive = when the hands first got (almost) to the top; the time between = "pause at top".
+function transition(S, hiIdx, from, impactLow) {
+  const { h, spd } = S;
+  const hImp = h[impactLow], span = h[hiIdx] - hImp;
+  let peak = 0;
+  for (let k = hiIdx; k <= impactLow; k++) peak = Math.max(peak, spd[k]);
+  const slow = 0.15 * peak, high = hImp + 0.5 * span;
+  let top = hiIdx;
+  for (let k = impactLow; k > hiIdx; k--) {
+    if (h[k] < high) continue;            // still in the lower part of the downswing
+    if (spd[k] <= slow) { top = k; break; } // last slow frame up high = change of direction
+  }
+  let topArrive = top;
+  for (let k = from; k <= top; k++) if (h[k] >= hImp + 0.85 * span) { topArrive = k; break; }
+  return { top, topArrive: Math.min(topArrive, top) };
 }
 
 // Impact: hands back down to address height (sub-frame timing by interpolation).

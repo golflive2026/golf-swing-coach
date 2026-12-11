@@ -1,13 +1,13 @@
 import { findSwings, analyze, METRICS, metricStatus, POSITIONS } from './engine.js';
 import { detectFaults, swingScore, sessionPriority, FAULT_BY_ID } from './faults.js';
-import { faultText, say, swingCue, narrate, coachSummary, fmtMetric, fmtIdeal, metricName, metricWhat, POS_NAMES, FAULT_LINK, coachReport, medianMetrics } from './coachtext.js';
+import { faultText, say, swingCue, narrate, coachSummary, fmtMetric, fmtIdeal, metricName, metricWhat, POS_NAMES, FAULT_LINK, coachReport, medianMetrics, personalInsights } from './coachtext.js';
 import { AutoCapture } from './live.js';
 import { ClipRecorder, BITRATES, pickMime } from './recorder.js';
 import * as store from './store.js';
 import { drawSkeleton, drawRefs, FAULT_PARTS, nearestFrame } from './draw.js';
 import { speak, stopSpeaking, unlockVoice, configureVoice, voices, hasVoice, rankedVoices, voiceStatus } from './voice.js';
 import { lineChart, barList } from './charts.js';
-import { makeVideo, loaded, grabFrame, toBlob, scanVideo, cutClip } from './media.js';
+import { makeVideo, loaded, grabFrame, toBlob, scanVideo, cutClip, pickTimeScale } from './media.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -28,7 +28,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '1.7';
+const APP_VERSION = '1.8';
 const DEFAULTS = { lang: 'en', heightCm: 178, hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 0.95, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
 const saveSettings = () => { localStorage.setItem('gsc-settings', JSON.stringify(settings)); if (typeof saveProfiles === 'function' && profiles) saveProfiles(); configureVoice({ on: settings.voiceOn, rate: settings.rate, voiceName: settings.voiceName, lang: settings.lang }); };
@@ -251,7 +251,7 @@ $('#btnCam').onclick = () => (L.on ? stopCamera() : startCamera());
 $('#btnDiag').onclick = () => exportDiagnostics();
 
 // ---------------- build + save a swing ----------------
-async function buildSwing({ blob, frames, ar, ts, source }) {
+async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDate = null }) {
   const swings = findSwings(frames, ar, { ts });
   if (!swings.length) return null;
   const seg = swings[0];
@@ -274,7 +274,7 @@ async function buildSwing({ blob, frames, ar, ts, source }) {
   const rec = {
     id: uid(), createdAt: Date.now(), day: dayKey(), source, ar, ts, hand: settings.hand, view, profileId: activeId,
     frames: kept, seg: seg2, metrics, faults, score, mime: blob.type, size: blob.size, start: Math.max(0, t0), fav: false,
-    partial: (partial.address || partial.finish) ? partial : null, skipped,
+    partial: (partial.address || partial.finish) ? partial : null, skipped, fileName, fileDate,
     focus: settings.focus || '',
   };
   await store.saveSwing(rec, blob, thumb);
@@ -304,9 +304,13 @@ $('#fileImport').onchange = async e => {
   const results = [];
   const state = { cancelled: false, video: null };
   const cancel = () => { state.cancelled = true; state.video?.pause(); };
+  const tsVotes = {};
   for (let fi = 0; fi < files.length && !state.cancelled; fi++) {
     const label = files.length > 1 ? `Video ${fi + 1} of ${files.length}: ` : '';
-    results.push(await importOne(files[fi], p, label, state, cancel));
+    state.preferTs = +Object.entries(tsVotes).sort((a, b) => b[1] - a[1])[0]?.[0] || null; // most common speed so far
+    const r = await importOne(files[fi], p, label, state, cancel);
+    if (r.found) tsVotes[r.ts] = (tsVotes[r.ts] || 0) + 1;
+    results.push(r);
   }
   unbusy();
   const saved = results.reduce((a, r) => a + r.saved, 0), found = results.reduce((a, r) => a + r.found, 0);
@@ -328,7 +332,7 @@ async function importOne(file, p, label, state, cancel) {
     busy(`${label}finding swings…`, 0, cancel);
     host.classList.remove('hidden');
     scan = await scanVideo(file, p, {
-      host, cancelled: () => state.cancelled,
+      host, cancelled: () => state.cancelled, preferTs: state.preferTs,
       onVideo: v => { state.video = v; ov.width = v.videoWidth; ov.height = v.videoHeight; host.style.width = `min(100%, ${(42 * v.videoWidth / v.videoHeight).toFixed(1)}vh)`; },
       onProgress: pr => busy(`${label}finding swings… ${Math.round(pr * 100)}%`, pr, cancel),
       onFrame: lm => { octx.clearRect(0, 0, ov.width, ov.height); if (lm) drawSkeleton(octx, lm, ov.width, ov.height, { width: Math.max(3, ov.width / 200) }); },
@@ -338,6 +342,7 @@ async function importOne(file, p, label, state, cancel) {
       }),
     });
     r.coverage = scan.coverage; r.ts = scan.ts; r.found = scan.swings.length;
+    r.fileDate = file.lastModified || null;
     lastScans.push({ kind: 'import', name: r.name, ar: scan.ar, duration: scan.duration, frames: scan.frames, found: r.found, ts: scan.ts, info: scan.info, pose: { ...p.stats } });
     while (lastScans.length > 3) lastScans.shift();
     if (state.cancelled) return r;
@@ -357,7 +362,7 @@ async function importOne(file, p, label, state, cancel) {
       });
       // analysis uses the dense frame-by-frame scan tracking, shifted onto the clip timeline
       const fr = scan.frames.filter(f => f.t >= start - 0.05 && f.t <= end + 0.05).map(f => ({ t: +(f.t - start + clip.offset).toFixed(4), lm: f.lm }));
-      const rec = await buildSwing({ blob: clip.blob, frames: fr, ar: scan.ar, ts, source: 'import' });
+      const rec = await buildSwing({ blob: clip.blob, frames: fr, ar: scan.ar, ts, source: 'import', fileName: file.name, fileDate: file.lastModified });
       if (rec) r.saved++;
     }
   } catch (err) {
@@ -778,6 +783,8 @@ function openReport(input, session) {
   $('#rTitle').textContent = rep.title;
   $('#rRead').textContent = bg ? '🔊 Прочети ми го' : '🔊 Read it to me';
   let h = '<div class="rep">';
+  if (rep.insights) h += `<h3>${esc(rep.insights.heading)}</h3><div class="root" style="background:#10261b;border-color:#1f5a3a">${rep.insights.lines.map(l => `<p style="margin:4px 0">${esc(l)}</p>`).join('')}</div>
+    ${rep.insights.bestIds.length ? `<div class="fault-actions">${rep.insights.bestIds.map((id, i) => `<button class="btn small" data-best="${id}">${esc(rep.insights.modelLabel)}${rep.insights.bestIds.length > 1 ? ' ' + (i + 1) : ''}</button>`).join('')}</div>` : ''}`;
   if (rep.chain.length) h += `<h3>${esc(rep.headings.chain)}</h3><ol>${rep.chain.map(c => `<li>${esc(c)}</li>`).join('')}</ol>`;
   h += `<h3>${esc(rep.headings.root)}</h3><div class="root">${esc(rep.root)}</div>`;
   if (rep.plan.length) h += `<h3>${esc(rep.headings.plan)}</h3>` + rep.plan.map(p => `<div class="week"><span class="wk">${esc(p.week)}</span><b>${esc(p.title)}</b><ul>${p.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>
@@ -785,6 +792,7 @@ function openReport(input, session) {
   if (rep.targets.length) h += `<h3>${esc(rep.headings.targets)}</h3><table><tr><th></th><th>${bg ? 'Сега' : 'Now'}</th><th>${bg ? 'Цел' : 'Target'}</th></tr>${rep.targets.map(t => `<tr><td>${esc(t.name)}</td><td><b>${esc(t.now)}</b></td><td>${esc(t.target)}</td></tr>`).join('')}</table>`;
   $('#rBody').innerHTML = h + '</div>';
   $$('#rBody [data-lesson]').forEach(b => b.onclick = () => openLesson(b.dataset.lesson));
+  $$('#rBody [data-best]').forEach(b => b.onclick = () => { stopSpeaking(); $('#report').classList.add('hidden'); openViewer(b.dataset.best); });
   const w1 = rep.plan.find(p => p.id);
   $('#rPractice').style.display = w1 ? '' : 'none';
   $('#rPractice').textContent = bg ? 'Тренирай седмица 1 сега' : 'Practice week 1 now';
@@ -897,7 +905,11 @@ async function renderCoach() {
   $$('#coachBody [data-lesson]').forEach(b => b.onclick = () => openLesson(b.dataset.lesson));
   $('#goRecord')?.addEventListener('click', () => showTab('record'));
   $('#playLast')?.addEventListener('click', async () => { await openViewer(all[0].id); coachWalk(); });
-  $('#sessReport')?.addEventListener('click', () => openReport({ metrics: medianMetrics(pool), faults: pr.map(p => ({ id: p.id, severity: p.avg, count: p.count })), n: pool.length }, true));
+  $('#sessReport')?.addEventListener('click', () => {
+    const recent = all.slice(0, 40).map(s => ({ ...s, label: new Date(s.fileDate || s.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }));
+    const ins = personalInsights(recent, { lang: LG() });
+    openReport({ metrics: medianMetrics(pool), faults: pr.map(p => ({ id: p.id, severity: p.avg, count: p.count })), n: pool.length, insights: ins }, true);
+  });
   $('#clearFocus')?.addEventListener('click', () => { settings.focus = ''; saveSettings(); renderCoach(); });
 }
 
@@ -1007,6 +1019,7 @@ $('#btnExport').onclick = async () => {
   if (navigator.canShare && navigator.canShare({ files: [file] })) navigator.share({ files: [file] }).catch(() => {});
   else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); }
 };
+$('#btnReanalyse').onclick = async () => { busy(LG() === 'bg' ? 'Преанализирам…' : 'Re-analysing…'); await reanalyseAll(true); unbusy(); };
 $('#btnClear').onclick = async () => {
   if (!confirm('Delete ALL swings and videos? This cannot be undone.')) return;
   await store.clearAll(); thumbUrls.clear(); toast('All swings deleted'); openSettings();
@@ -1074,7 +1087,33 @@ $('#prAdd').onclick = () => {
   switchProfile(p.id);
 };
 
+// ---------------- re-analyse saved swings when the engine improves ----------------
+const ENGINE_VERSION = '1.8';
+async function reanalyseAll(showToast = false) {
+  const all = await store.listSwings();
+  const votes = {};
+  for (const r of all) if (r.source === 'import' && r.ts) votes[r.ts] = (votes[r.ts] || 0) + 1;
+  const prefer = +Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+  let changed = 0;
+  for (const r of all) {
+    try {
+      const pick = r.source === 'live' ? { swings: findSwings(r.frames, r.ar, { ts: 1 }), ts: 1 } : pickTimeScale(r.frames, r.ar, prefer);
+      const sw = pick.swings[0]; if (!sw) continue;
+      const hand = (profiles.find(p => p.id === (r.profileId || 'p0')) || {}).hand || r.hand || 'R';
+      const { view, metrics, partial, skipped } = analyze(r.frames, r.ar, sw, { hand });
+      const faults = detectFaults(view, metrics);
+      Object.assign(r, { seg: sw, ts: pick.ts, view, metrics, faults, partial: (partial.address || partial.finish) ? partial : null, skipped,
+        score: partial.address === true ? null : swingScore(faults), engine: ENGINE_VERSION });
+      await store.updateSwing(r); changed++;
+    } catch (e) { console.warn('reanalyse', r.id, e); }
+  }
+  localStorage.setItem('gsc-engine', ENGINE_VERSION);
+  if (showToast) toast(LG() === 'bg' ? `Преанализирани ${changed} замаха` : `Re-analysed ${changed} swings`);
+  return changed;
+}
+
 // ---------------- boot ----------------
+if (localStorage.getItem('gsc-engine') !== ENGINE_VERSION) reanalyseAll().catch(() => {});
 renderProfileChip(); saveProfiles();
 applyUI();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

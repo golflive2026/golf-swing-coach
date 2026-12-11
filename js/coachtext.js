@@ -413,12 +413,20 @@ export function coachReport(input, { lang = 'en', heightCm = 178, session = fals
   // 2) root cause
   const first = faults[0];
   const ft = faultText(first.id, lang);
-  rep.root = SHANK_CHAIN.includes(first.id) ? T.rootPosture : first.id === 'stop_start' || first.id === 'rushed_transition' ? T.rootRhythm
+  const ins = input.insights;
+  rep.insights = ins && ins.lines.length ? ins : null;
+  rep.root = ins && ins.linked && (ids.has('stop_start') || ids.has('rushed_transition')) && shankChain ? ins.rootLinked
+    : SHANK_CHAIN.includes(first.id) ? T.rootPosture : first.id === 'stop_start' || first.id === 'rushed_transition' ? T.rootRhythm
     : first.id === 'sway' || first.id === 'reverse_pivot' ? T.rootSway : T.rootGeneric(ft.title);
   // 3) plan: week 1 = root cause, week 2 = next fault from a different area, week 3 = together
-  const second = faults.find(f => f.id !== first.id && (FAULT_LINK[f.id] || [])[0] !== (FAULT_LINK[first.id] || [])[0]) || faults[1];
+  const combined = !!(input.insights && input.insights.linked && ids.has('stop_start') && faults.some(f => SHANK_CHAIN.includes(f.id)));
+  const second = combined ? faults.find(f => !['stop_start', 'rushed_transition', ...SHANK_CHAIN].includes(f.id))
+    : faults.find(f => f.id !== first.id && (FAULT_LINK[f.id] || [])[0] !== (FAULT_LINK[first.id] || [])[0]) || faults[1];
   const weekOf = (f, title) => { const t = faultText(f.id, lang); return { title, items: [t.drill, ...(t.steps || []).slice(0, 2), T.thought(t.cue)], id: f.id }; };
-  rep.plan.push({ week: T.week(1), ...weekOf(first, T.w1(ft.title)) });
+  if (ins && ins.linked && ids.has('stop_start') && shankChain) {
+    const ee = faultText(ids.has('early_extension') ? 'early_extension' : first.id, lang), ss = faultText('stop_start', lang);
+    rep.plan.push({ week: T.week(1), title: ins.w1Linked, items: [ss.drill, ee.drill, T.thought(`${ss.cue} ${ee.cue}`)], id: ids.has('early_extension') ? 'early_extension' : first.id });
+  } else rep.plan.push({ week: T.week(1), ...weekOf(first, T.w1(ft.title)) });
   if (second) rep.plan.push({ week: T.week(2), ...weekOf(second, T.w2(faultText(second.id, lang).title)) });
   rep.plan.push({ week: T.week(second ? 3 : 2), title: T.w3, items: [T.w3a, T.w3b(first.id), T.w3c] });
   // 4) measurable targets for the faults we are fixing
@@ -428,6 +436,62 @@ export function coachReport(input, { lang = 'en', heightCm = 178, session = fals
     if (v >= M.ideal[0] && v <= M.ideal[1]) continue;
     rep.targets.push({ key: k, name: metricName(k, lang), now: fmtMetric(k, v, { heightCm, lang }), target: v > M.ideal[1] ? T.under(fmtMetric(k, M.ideal[1], { heightCm, lang })) : T.over(fmtMetric(k, M.ideal[0], { heightCm, lang })) });
   }
-  rep.speech = [T.readIntro, T.chainH + '.', ...rep.chain, T.rootH + '.', rep.root, T.planH + '.', ...rep.plan.map(p => `${p.week}. ${p.title}. ${p.items[0]} ${p.items[p.items.length - 1]}`)].join(' ');
+  rep.speech = [T.readIntro, ...(rep.insights ? [rep.insights.heading + '.', ...rep.insights.lines] : []), T.chainH + '.', ...rep.chain, T.rootH + '.', rep.root, T.planH + '.', ...rep.plan.map(p => `${p.week}. ${p.title}. ${p.items[0]} ${p.items[p.items.length - 1]}`)].join(' ');
   return rep;
+}
+
+// ---------- personal insights: what the golfer's OWN swings show ----------
+// Looks for links between measurements across many swings (e.g. "the longer you stop at the
+// top, the more you stand up") and finds the best swings to copy.
+const PI = {
+  en: {
+    h: 'What your own swings show',
+    link: (r, n) => `In your swings, the longer you stop at the top, the more you stand up at impact (strong link, ${n} swings). So the rhythm and the shank are one problem. Fix them together.`,
+    linkT: (n) => `In your swings, the slower your rhythm, the more you stand up at impact (${n} swings). A smoother rhythm helps you keep your posture.`,
+    best: (list, t) => `Your best swings ${list} had a rhythm of about ${t}. Copy that rhythm.`,
+    worst: (t) => `In your worst swings the rhythm was about ${t}.`,
+    model: '★ Your model swing',
+    rootLinked: 'You lose your posture, and the long stop at the top makes it worse. Your own swings prove it: when you stop longer, you stand up more. Fix both together: a smooth, non-stop rhythm and your backside staying back.',
+    w1Linked: 'Smooth rhythm + hips back (together)',
+  },
+  bg: {
+    h: 'Какво показват вашите замахи',
+    link: (r, n) => `При вашите замахи, колкото по-дълго спирате горе, толкова повече се изправяте при удара (силна връзка, ${n} замаха). Значи ритъмът и шанкът са един проблем. Поправяйте ги заедно.`,
+    linkT: (n) => `При вашите замахи, колкото по-бавен е ритъмът, толкова повече се изправяте при удара (${n} замаха). По-плавният ритъм ви помага да запазите наклона.`,
+    best: (list, t) => `Най-добрите ви замахи ${list} имат ритъм около ${t}. Копирайте този ритъм.`,
+    worst: (t) => `При най-слабите ви замахи ритъмът е около ${t}.`,
+    model: '★ Вашият образцов замах',
+    rootLinked: 'Губите наклона на тялото, а дългото спиране горе го влошава. Вашите замахи го доказват: когато спирате по-дълго, се изправяте повече. Поправете двете заедно: плавен ритъм без спиране и седалище, което остава назад.',
+    w1Linked: 'Плавен ритъм + таз назад (заедно)',
+  },
+};
+function corrOf(a, b) {
+  const n = a.length; if (n < 5) return 0;
+  const ma = a.reduce((x, y) => x + y) / n, mb = b.reduce((x, y) => x + y) / n;
+  let s = 0, sa = 0, sb = 0;
+  for (let i = 0; i < n; i++) { s += (a[i] - ma) * (b[i] - mb); sa += (a[i] - ma) ** 2; sb += (b[i] - mb) ** 2; }
+  return sa && sb ? s / Math.sqrt(sa * sb) : 0;
+}
+export function personalInsights(swings, { lang = 'en' } = {}) {
+  const T = PI[lang] || PI.en;
+  const dtl = swings.filter(s => Number.isFinite(s.metrics?.postureLoss) && Number.isFinite(s.metrics?.tempo));
+  const out = { heading: T.h, lines: [], linked: false, bestIds: [] };
+  if (dtl.length < 6) return out;
+  const withPause = dtl.filter(s => Number.isFinite(s.metrics.pauseTop));
+  const rP = corrOf(withPause.map(s => s.metrics.pauseTop), withPause.map(s => s.metrics.postureLoss));
+  const rT = corrOf(dtl.map(s => s.metrics.tempo), dtl.map(s => s.metrics.postureLoss));
+  if (rP >= 0.5) { out.lines.push(T.link(rP, withPause.length)); out.linked = true; }
+  else if (rT >= 0.5) { out.lines.push(T.linkT(dtl.length)); out.linked = true; }
+  const byPosture = [...dtl].sort((a, b) => a.metrics.postureLoss - b.metrics.postureLoss);
+  const best = byPosture.slice(0, 3), worst = byPosture.slice(-3);
+  const med = arr => { const v = arr.map(s => s.metrics.tempo).sort((a, b) => a - b); return v[v.length >> 1]; };
+  const fm = v => fmtMetric('tempo', v, { lang });
+  if (out.linked) {
+    out.lines.push(T.best(best.map(s => s.label || '').filter(Boolean).join(', '), fm(med(best))).replace('  ', ' '));
+    out.lines.push(T.worst(fm(med(worst))));
+  }
+  out.bestIds = best.map(s => s.id).filter(Boolean);
+  out.modelLabel = T.model;
+  out.rootLinked = T.rootLinked; out.w1Linked = T.w1Linked;
+  return out;
 }
