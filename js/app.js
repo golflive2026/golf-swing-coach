@@ -1,11 +1,11 @@
 import { findSwings, analyze, METRICS, metricStatus, POSITIONS } from './engine.js';
 import { detectFaults, swingScore, sessionPriority, FAULT_BY_ID } from './faults.js';
-import { faultText, say, swingCue, narrate, coachSummary, fmtMetric, fmtIdeal, metricName, metricWhat, POS_NAMES, FAULT_LINK } from './coachtext.js';
+import { faultText, say, swingCue, narrate, coachSummary, fmtMetric, fmtIdeal, metricName, metricWhat, POS_NAMES, FAULT_LINK, coachReport, medianMetrics } from './coachtext.js';
 import { AutoCapture } from './live.js';
 import { ClipRecorder, BITRATES, pickMime } from './recorder.js';
 import * as store from './store.js';
 import { drawSkeleton, drawRefs, FAULT_PARTS, nearestFrame } from './draw.js';
-import { speak, stopSpeaking, unlockVoice, configureVoice, voices, hasVoice } from './voice.js';
+import { speak, stopSpeaking, unlockVoice, configureVoice, voices, hasVoice, rankedVoices, voiceStatus } from './voice.js';
 import { lineChart, barList } from './charts.js';
 import { makeVideo, loaded, grabFrame, toBlob, scanVideo, cutClip } from './media.js';
 
@@ -28,8 +28,8 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '1.5.1';
-const DEFAULTS = { lang: 'en', heightCm: 178, hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 1, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
+const APP_VERSION = '1.6';
+const DEFAULTS = { lang: 'en', heightCm: 178, hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 0.95, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
 const saveSettings = () => { localStorage.setItem('gsc-settings', JSON.stringify(settings)); configureVoice({ on: settings.voiceOn, rate: settings.rate, voiceName: settings.voiceName, lang: settings.lang }); };
 const LG = () => settings.lang || 'en';
@@ -39,11 +39,11 @@ const UI = {
   en: { tRecord: 'Record', tLibrary: 'Library', tProgress: 'Progress', tCoach: 'Coach', hLibrary: 'Swing library', hProgress: 'Progress', hCoach: 'Your coach',
     import: 'Import video', howFilm: 'How to film (1–3 angles)', whatFix: 'What to fix', measure: 'Measurements', share: 'Send to Claude for a deep review', del: 'Delete swing',
     diag: 'Missed a swing? Send tracking data to Claude', back: '◀︎ Back', repeat: '↻ Repeat', practice: 'Practice now: record with this focus',
-    sendAll: '📤 Send all my swings to Claude', start: 'Start camera', stop: 'Stop camera', play: 'Play', pause: 'Pause', next: 'Next ▶︎', done: 'Done ✓', auto: '▶︎ Talk me through all steps', stopV: '■ Stop' },
+    sendAll: '📤 Send all swings to Claude (again)', start: 'Start camera', stop: 'Stop camera', play: 'Play', pause: 'Pause', next: 'Next ▶︎', done: 'Done ✓', auto: '▶︎ Talk me through all steps', stopV: '■ Stop' },
   bg: { tRecord: 'Запис', tLibrary: 'Библиотека', tProgress: 'Напредък', tCoach: 'Треньор', hLibrary: 'Библиотека с замахи', hProgress: 'Напредък', hCoach: 'Вашият треньор',
     import: 'Внеси видео', howFilm: 'Как да снимате (1–3 ъгъла)', whatFix: 'Какво да поправите', measure: 'Измервания', share: 'Изпрати на Claude за подробен анализ', del: 'Изтрий замаха',
     diag: 'Пропуснат замах? Изпратете данните на Claude', back: '◀︎ Назад', repeat: '↻ Повтори', practice: 'Тренирай сега с тази цел',
-    sendAll: '📤 Изпрати всички замахи на Claude', start: 'Пусни камерата', stop: 'Спри камерата', play: 'Пусни', pause: 'Пауза', next: 'Напред ▶︎', done: 'Готово ✓', auto: '▶︎ Преведи ме през всички стъпки', stopV: '■ Спри' },
+    sendAll: '📤 Изпрати всички замахи на Claude (отново)', start: 'Пусни камерата', stop: 'Спри камерата', play: 'Пусни', pause: 'Пауза', next: 'Напред ▶︎', done: 'Готово ✓', auto: '▶︎ Преведи ме през всички стъпки', stopV: '■ Спри' },
 };
 const ui = k => (UI[LG()] || UI.en)[k] ?? UI.en[k];
 function applyUI() { $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); document.documentElement.lang = LG(); }
@@ -385,6 +385,9 @@ async function renderLibrary() {
   const list = all.filter(s => libFilter === 'all' || (libFilter === 'fav' ? s.fav : s.view === libFilter));
   const size = all.reduce((a, s) => a + (s.size || 0), 0);
   $('#libStats').textContent = `${all.length} swings · ${fmtBytes(size)}`;
+  const fresh = all.filter(s => !s.sentAt).length, bgl = LG() === 'bg';
+  $('#libSend').textContent = fresh ? (bgl ? `📤 Изпрати ${fresh} нови замаха на Claude` : `📤 Send ${fresh} new swing${fresh === 1 ? '' : 's'} to Claude`) : (bgl ? '✓ Всички замахи са изпратени на Claude' : '✓ All swings sent to Claude');
+  $('#libSend').classList.toggle('primary', !!fresh);
   if (!list.length) { $('#libList').innerHTML = `<div class="card muted">No swings yet. Start the camera on the Record tab, or import a Slo-Mo video.</div>`; return; }
   const days = {};
   for (const s of list) (days[s.day] ||= []).push(s);
@@ -568,8 +571,10 @@ function renderViewerInfo() {
     ${cs.fix ? `<div class="cc-fix"><div class="cc-k">${bg ? 'Поправете първо' : 'Fix this first'}</div><b>${esc(cs.fix.title)}</b><div class="small">${esc(cs.fix.line)}</div>
       <div class="fault-cue">“${esc(cs.fix.cue)}”</div></div>` : `<div class="cc-good">👏 ${esc(say(LG(), rec.partial && rec.partial.address === true ? 'walkPartial' : 'walkGood'))}</div>`}
     <button class="btn primary wide" id="vWalk">🎙 ${bg ? 'Обясни ми замаха с глас' : 'Coach me through this swing'}</button>
-    ${cs.fix ? `<button class="btn secondary wide" id="vLesson">${bg ? 'Урок: как да го поправя' : 'Lesson: how to fix it'}</button>` : ''}
+    <button class="btn secondary wide" id="vReport">📋 ${bg ? 'Пълен доклад от треньора' : 'Full coach report'}</button>
+    ${cs.fix ? `<button class="btn wide" id="vLesson">${bg ? 'Урок: как да го поправя' : 'Lesson: how to fix it'}</button>` : ''}
   </div>`;
+  $('#vReport').onclick = () => openReport({ metrics: rec.metrics, faults: rec.faults, n: 1 }, false);
   $('#vWalk').onclick = () => (W.on ? stopWalk() : coachWalk());
   $('#vLesson')?.addEventListener('click', () => openLesson(cs.fix.id));
   // partial / skipped
@@ -614,6 +619,19 @@ function renderViewerInfo() {
   });
 }
 
+// ---- voice health check: tell the golfer what to change if no sound comes out ----
+const VTIP = {
+  en: 'I can not play the voice. Check: 1) silent mode is off (ring switch or Action button), 2) the volume is up, 3) iPhone Settings > Accessibility > Spoken Content > Voices: download a voice. Enhanced or Premium voices sound much more natural.',
+  bg: 'Не мога да пусна гласа. Проверете: 1) тихият режим е изключен (бутона отстрани), 2) звукът е усилен, 3) Настройки на iPhone > Достъпност > Изговорено съдържание > Гласове: изтеглете глас. Подобрените (Enhanced/Premium) гласове звучат много по-естествено.',
+};
+let vtipShown = 0;
+function voiceCheck(force = false) {
+  const st = voiceStatus();
+  if ((st.ok === false || force) && Date.now() - vtipShown > 60000) { vtipShown = Date.now(); toast(VTIP[LG()] || VTIP.en, 9000); }
+  return st;
+}
+document.addEventListener('pointerdown', () => unlockVoice(), { once: true, capture: true });
+
 // ---- voice walkthrough: stop at each position, show + say what happens there ----
 const W = { on: false, token: 0 };
 function caption(text) { const c = $('#vCaption'); c.textContent = text || ''; c.classList.toggle('hidden', !text); }
@@ -645,7 +663,7 @@ async function sayLine(text) {
 }
 async function coachWalk() {
   const rec = V.rec; if (!rec) return;
-  unlockVoice(); stopSpeaking();
+  stopSpeaking(); unlockVoice();
   const my = ++W.token; W.on = true;
   $('#vWalk').textContent = LG() === 'bg' ? '■ Спри' : '■ Stop';
   $('#vStage').scrollIntoView({ behavior: 'smooth' });
@@ -654,6 +672,7 @@ async function coachWalk() {
   seekTo(rec.start || 0);
   caption(say(LG(), 'walkIntro'));
   await sayLine(say(LG(), rec.partial && rec.partial.address === true ? 'walkPartial' : 'walkIntro'));
+  voiceCheck();
   for (const st of steps) {
     if (!alive()) break;
     const t = st.pos === 'rhythm' ? null : rec.seg.times[st.pos];
@@ -733,6 +752,31 @@ function swingReport(rec) {
   if (rec.skipped && rec.skipped.length) lines.push('Not measured (not in the video): ' + rec.skipped.join('; '));
   return lines.join('\n');
 }
+
+// ---------------- full coach report ----------------
+const RP = { rep: null };
+function openReport(input, session) {
+  const u = U(), bg = LG() === 'bg';
+  const rep = coachReport(input, { ...u, session });
+  RP.rep = rep;
+  $('#rTitle').textContent = rep.title;
+  $('#rRead').textContent = bg ? '🔊 Прочети ми го' : '🔊 Read it to me';
+  let h = '<div class="rep">';
+  if (rep.chain.length) h += `<h3>${esc(rep.headings.chain)}</h3><ol>${rep.chain.map(c => `<li>${esc(c)}</li>`).join('')}</ol>`;
+  h += `<h3>${esc(rep.headings.root)}</h3><div class="root">${esc(rep.root)}</div>`;
+  if (rep.plan.length) h += `<h3>${esc(rep.headings.plan)}</h3>` + rep.plan.map(p => `<div class="week"><span class="wk">${esc(p.week)}</span><b>${esc(p.title)}</b><ul>${p.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>
+    ${p.id ? `<button class="btn small" data-lesson="${p.id}">🎙 ${bg ? 'Урок' : 'Lesson'}</button>` : ''}</div>`).join('');
+  if (rep.targets.length) h += `<h3>${esc(rep.headings.targets)}</h3><table><tr><th></th><th>${bg ? 'Сега' : 'Now'}</th><th>${bg ? 'Цел' : 'Target'}</th></tr>${rep.targets.map(t => `<tr><td>${esc(t.name)}</td><td><b>${esc(t.now)}</b></td><td>${esc(t.target)}</td></tr>`).join('')}</table>`;
+  $('#rBody').innerHTML = h + '</div>';
+  $$('#rBody [data-lesson]').forEach(b => b.onclick = () => openLesson(b.dataset.lesson));
+  const w1 = rep.plan.find(p => p.id);
+  $('#rPractice').style.display = w1 ? '' : 'none';
+  $('#rPractice').textContent = bg ? 'Тренирай седмица 1 сега' : 'Practice week 1 now';
+  $('#rPractice').onclick = () => { settings.focus = w1.id; saveSettings(); $('#rClose').onclick(); $('#vClose').onclick(); showTab('record'); if (!L.on) startCamera(); };
+  $('#report').classList.remove('hidden'); $('#report .sheet-body').scrollTop = 0;
+}
+$('#rRead').onclick = () => { stopSpeaking(); unlockVoice(); if (RP.rep) speak(RP.rep.speech, { force: true }).then(() => voiceCheck()); };
+$('#rClose').onclick = () => { stopSpeaking(); $('#report').classList.add('hidden'); };
 
 // ---------------- voice lesson ----------------
 const LS = { items: [], i: 0, auto: false, fault: null };
@@ -826,7 +870,8 @@ async function renderCoach() {
       }).join('');
     }
   }
-  if (all.length) html += `<button class="btn secondary wide" id="playLast">${c.play}</button>`;
+  if (all.length) html += `<button class="btn primary wide" id="sessReport">📋 ${LG() === 'bg' ? `Пълен доклад: последните ${pool.length} замаха` : `Full coach report: your last ${pool.length} swings`}</button>
+    <button class="btn secondary wide" id="playLast">${c.play}</button>`;
   const dtl = all.filter(s => s.view === 'down-the-line').length;
   if (all.length && dtl < 3) html += `<div class="card alert"><b>${c.dtlT}</b><p class="small">${c.dtlP}</p></div>`;
   html += `<h3>${c.always}</h3>
@@ -836,6 +881,7 @@ async function renderCoach() {
   $$('#coachBody [data-lesson]').forEach(b => b.onclick = () => openLesson(b.dataset.lesson));
   $('#goRecord')?.addEventListener('click', () => showTab('record'));
   $('#playLast')?.addEventListener('click', async () => { await openViewer(all[0].id); coachWalk(); });
+  $('#sessReport')?.addEventListener('click', () => openReport({ metrics: medianMetrics(pool), faults: pr.map(p => ({ id: p.id, severity: p.avg, count: p.count })), n: pool.length }, true));
   $('#clearFocus')?.addEventListener('click', () => { settings.focus = ''; saveSettings(); renderCoach(); });
 }
 
@@ -872,8 +918,10 @@ function openSettings() {
   $('#setHand').value = settings.hand; $('#setVoiceOn').value = settings.voiceOn ? '1' : '0'; $('#setCue').value = settings.cue;
   $('#setRate').value = settings.rate; $('#setCamera').value = settings.camera; $('#setFps').value = String(settings.fps);
   $('#setQuality').value = settings.quality; $('#setModel').value = settings.model;
-  const vs = voices();
-  $('#setVoice').innerHTML = `<option value="">Automatic</option>` + vs.map(v => `<option ${v.name === settings.voiceName ? 'selected' : ''}>${esc(v.name)}</option>`).join('');
+  const vs = rankedVoices(LG());
+  $('#setVoice').innerHTML = `<option value="">${LG() === 'bg' ? 'Автоматично (най-добрият)' : 'Automatic (best available)'}</option>` + vs.map(v => `<option value="${esc(v.name)}" ${v.name === settings.voiceName ? 'selected' : ''}>${esc(v.name)} · ${esc(v.lang)}</option>`).join('');
+  const st = voiceStatus();
+  $('#voiceInfo').textContent = (LG() === 'bg' ? `Гласове на телефона: ${vs.length}` : `Voices on this phone for this language: ${vs.length}`) + (st.voice ? ` · ${LG() === 'bg' ? 'последен' : 'last used'}: ${st.voice}` : '');
   store.storageInfo().then(i => { $('#storageInfo').textContent = `Storage used: ${fmtBytes(i.used)}${i.quota ? ' of ' + fmtBytes(i.quota) : ''}`; });
   $('#settings').classList.remove('hidden');
 }
@@ -889,33 +937,52 @@ $('#setLang').addEventListener('change', () => {
 bind('#setHand', 'hand'); bind('#setVoiceOn', 'voiceOn', v => v === '1'); bind('#setCue', 'cue'); bind('#setVoice', 'voiceName');
 bind('#setRate', 'rate', Number); bind('#setCamera', 'camera'); bind('#setFps', 'fps', Number); bind('#setQuality', 'quality'); bind('#setModel', 'model');
 $('#setVoice').addEventListener('change', () => { unlockVoice(); speak(say(LG(), 'voiceTest'), { interrupt: true, force: true }); });
+$('#btnVoiceTest').onclick = async () => {
+  unlockVoice();
+  await speak(LG() === 'bg' ? 'Здравейте. Аз съм вашият треньор по голф. Ако ме чувате, гласът работи.' : 'Hello. I am your golf coach. If you can hear me, the voice works.', { interrupt: true, force: true });
+  const st = voiceStatus(); openSettings();
+  if (st.ok === false) voiceCheck(true);
+};
 // iPhone only opens the share menu straight after a tap, so: prepare first, then a "Send" tap.
-function shareFileWithTap(file, blob) {
+function shareFileWithTap(file, blob, onSent) {
   const bg = LG() === 'bg';
   busy(bg ? `Готово: ${fmtBytes(blob.size)}. Натиснете „Изпрати“ и изберете Claude.` : `Ready: ${fmtBytes(blob.size)}. Tap Send, then choose Claude.`, null, () => { unbusy(); $('#busyTap').classList.add('hidden'); });
   const b = $('#busyTap'); b.textContent = bg ? '📤 Изпрати' : '📤 Send'; b.classList.remove('hidden');
   b.onclick = () => {
     b.classList.add('hidden'); unbusy();
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      navigator.share({ files: [file], title: file.name }).catch(e => { if (e.name !== 'AbortError') download(); });
+      navigator.share({ files: [file], title: file.name }).then(() => onSent && onSent()).catch(e => { if (e.name !== 'AbortError') download(); });
     } else download();
   };
-  function download() { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); toast(bg ? 'Файлът е изтеглен. Прикачете го в Claude.' : 'File downloaded. Attach it in Claude.', 4000); }
+  function download() {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click();
+    toast(bg ? 'Файлът е изтеглен. Прикачете го в Claude.' : 'File downloaded. Attach it in Claude.', 4000);
+    onSent && onSent();
+  }
 }
-async function sendAllToClaude() {
-  const all = await store.listSwings();
-  if (!all.length) return toast('No swings yet');
-  busy('Preparing your swings for Claude…');
+// Sends only swings that were not sent before (each swing keeps a sentAt date). all=true sends everything.
+async function sendToClaude(all = false) {
+  const bg = LG() === 'bg';
+  const every = await store.listSwings();
+  if (!every.length) return toast(bg ? 'Още няма замахи' : 'No swings yet');
+  const list = all ? every : every.filter(s => !s.sentAt);
+  if (!list.length) return toast(bg ? 'Всички замахи вече са изпратени. За да ги пратите пак: Настройки > Изпрати всички.' : 'All swings were already sent. To send them all again: Settings > Send all.', 5000);
+  busy(bg ? 'Подготвям замахите за Claude…' : 'Preparing your swings for Claude…');
   const r3 = v => Math.round(v * 1000) / 1000;
   const data = { app: 'golf-swing-coach', version: APP_VERSION, created: new Date().toISOString(), ua: navigator.userAgent,
     golfer: { hand: settings.hand, heightCm: settings.heightCm, lang: LG() }, pose: pose ? { ...pose.stats } : null,
-    swings: all.map(({ frames, ...r }) => ({ ...r, frames: frames.map(f => ({ t: r3(f.t), lm: f.lm.map(r3) })) })) };
+    note: all ? 'all swings' : `only swings not sent before (${list.length} of ${every.length})`,
+    swings: list.map(({ frames, ...r }) => ({ ...r, frames: frames.map(f => ({ t: r3(f.t), lm: f.lm.map(r3) })) })) };
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-  const file = new File([blob], `all-swings-${dayKey()}.json`, { type: 'application/json' });
-  shareFileWithTap(file, blob);
+  const file = new File([blob], `${all ? 'all' : 'new'}-swings-${list.length}-${dayKey()}.json`, { type: 'application/json' });
+  shareFileWithTap(file, blob, async () => {
+    const now = Date.now();
+    for (const s of list) { s.sentAt = now; await store.updateSwing(s); }
+    renderLibrary();
+  });
 }
-$('#btnExportAll').onclick = sendAllToClaude;
-$('#libSend').onclick = sendAllToClaude;
+$('#btnExportAll').onclick = () => sendToClaude(true);
+$('#libSend').onclick = () => sendToClaude(false);
 $('#btnExport').onclick = async () => {
   const all = await store.listSwings();
   const data = all.map(({ frames, ...r }) => r);

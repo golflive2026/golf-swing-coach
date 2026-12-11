@@ -116,7 +116,8 @@ export function fmtMetric(key, v, { heightCm = 178, lang = 'en', speech = false,
   let txt = x.toFixed(dp);
   if (lang === 'bg') txt = txt.replace('.', ',');
   if (speech) return `${txt} ${(UNIT_WORDS[lang] || UNIT_WORDS.en)[u.unit]}`;
-  return u.unit === ':1' ? `${txt}:1` : u.unit === '×' ? `${txt}×` : `${txt}${u.unit === '°' ? '°' : ' ' + u.unit}`;
+  const unit = lang === 'bg' ? ({ cm: 'см', s: 'с' }[u.unit] || u.unit) : u.unit;
+  return u.unit === ':1' ? `${txt}:1` : u.unit === '×' ? `${txt}×` : `${txt}${u.unit === '°' ? '°' : ' ' + unit}`;
 }
 export function fmtIdeal(key, { heightCm = 178, lang = 'en' } = {}) {
   const m = METRICS[key]; if (!m) return '';
@@ -320,4 +321,113 @@ export function swingCue(rec, n, { lang = 'en', level = 'short', focus = '' } = 
   if (!top) return `${head} ${say(lang, 'noFaults')}`;
   const t = faultText(top.id, lang);
   return `${head} ${t.title}. ${t.cue}`;
+}
+
+// ---------- full coach report (per swing or per session) ----------
+// Explains HOW the faults connect (the chain), names the root cause, and gives a 3-week plan
+// with drills and measurable targets. Same language level as the rest of the coach.
+const R = {
+  en: {
+    titleSwing: 'Full coach report: this swing', titleSession: n => `Full coach report: your last ${n} swings`,
+    chainH: 'What happens in your swing', rootH: 'The root cause', planH: 'Your plan', targetsH: 'Targets to watch in the app',
+    noFaults: 'No big faults. Keep this swing. Record more swings from both camera angles, so I can check everything.',
+    backswingPosture: (k, h) => `You start to stand up already in the backswing.${k ? ` Your back leg is almost straight (${k}).` : ''}${h ? ` Your head rises ${h}.` : ''}`,
+    topToArms: 'After the stop at the top, your arms and shoulders start the downswing. Your body has no time to turn. So it stands up and moves toward the ball.',
+    slideLock: 'You slide instead of turning. So your shoulders can not turn fully. This is the locked feeling.',
+    result: 'Result: your arms have no room. The club moves out, and the neck of the club reaches the ball first. That is the shank.',
+    seen: (k, n) => `(seen in ${k} of ${n} swings)`,
+    rootPosture: 'You do not keep your posture. You let it go in the backswing and lose the rest in the downswing. Fix this first. When your hips stay back, the shanks stop.',
+    rootRhythm: 'Your rhythm has a long stop at the top. Then you hit from the top with your arms. Fix the rhythm first. A smooth change of direction lets your body lead.',
+    rootSway: 'You slide away from the ball instead of turning. Fix this first. A turn in one place gives you a free, full backswing and a steady contact.',
+    rootGeneric: t => `Fix this first: ${t}. Many of the other faults get better when this one is fixed.`,
+    week: n => `Week ${n}`,
+    w1: t => `Fix: ${t}`, w2: t => `Then: ${t}`, w3: 'Put it together',
+    w3a: 'Hit full shots. Hit 5 balls with the week 1 drill, then 5 balls without it.',
+    w3b: f => `In the app, open the lesson and tap "Practice now". I tell you after every swing if you did it right.`,
+    w3c: 'Finish every swing in balance. Hold the finish for 3 seconds.',
+    thought: c => `Swing thought: ${c}`,
+    under: v => `under ${v}`, over: v => `over ${v}`,
+    readIntro: 'Here is your full coach report.',
+  },
+  bg: {
+    titleSwing: 'Пълен доклад от треньора: този замах', titleSession: n => `Пълен доклад от треньора: последните ${n} замаха`,
+    chainH: 'Какво се случва в замаха ви', rootH: 'Основната причина', planH: 'Вашият план', targetsH: 'Цели, които да следите в приложението',
+    noFaults: 'Няма големи грешки. Запазете този замах. Запишете още замахи от двата ъгъла, за да проверя всичко.',
+    backswingPosture: (k, h) => `Започвате да се изправяте още при замаха назад.${k ? ` Задният крак е почти прав (${k}).` : ''}${h ? ` Главата се вдига с ${h}.` : ''}`,
+    topToArms: 'След спирането горе ръцете и раменете започват замаха надолу. Тялото няма време да се завърти. Затова се изправя и тръгва към топката.',
+    slideLock: 'Плъзгате се, вместо да се въртите. Затова раменете не могат да се завъртят докрай. Оттук идва чувството за заключване.',
+    result: 'Резултатът: ръцете нямат място. Стикът излиза навън и шийката на стика стига първа до топката. Това е шанкът.',
+    seen: (k, n) => `(видяно в ${k} от ${n} замаха)`,
+    rootPosture: 'Не запазвате наклона на тялото. Губите го при замаха назад и губите останалото при замаха надолу. Поправете това първо. Когато тазът остава назад, шанковете спират.',
+    rootRhythm: 'Ритъмът ви има дълго спиране горе. После удряте отгоре с ръцете. Поправете първо ритъма. Плавната смяна на посоката позволява на тялото да води.',
+    rootSway: 'Плъзгате се встрани от топката, вместо да се въртите. Поправете това първо. Завъртане на едно място дава свободен, пълен замах назад и стабилен удар.',
+    rootGeneric: t => `Поправете първо това: ${t}. Много от другите грешки се подобряват, когато поправите тази.`,
+    week: n => `Седмица ${n}`,
+    w1: t => `Поправка: ${t}`, w2: t => `После: ${t}`, w3: 'Съберете всичко',
+    w3a: 'Удряйте пълни замахи. Ударете 5 топки с упражнението от седмица 1, после 5 топки без него.',
+    w3b: f => 'В приложението отворете урока и натиснете „Тренирай сега“. След всеки замах ще ви казвам дали сте го направили правилно.',
+    w3c: 'Завършвайте всеки замах в равновесие. Задръжте финала 3 секунди.',
+    thought: c => `Мисъл за замаха: ${c}`,
+    under: v => `под ${v}`, over: v => `над ${v}`,
+    readIntro: 'Ето пълния ви доклад от треньора.',
+  },
+};
+const SHANK_CHAIN = ['early_extension', 'stand_up', 'hands_out', 'head_toward_ball', 'too_close', 'too_far'];
+const PHASE_ORDER = ['address', 'top', 'rhythm', 'impact', 'finish'];
+
+export function medianMetrics(swings) {
+  const keys = new Set(swings.flatMap(s => Object.keys(s.metrics || {})));
+  const out = {};
+  for (const k of keys) {
+    const v = swings.map(s => s.metrics[k]).filter(Number.isFinite).sort((a, b) => a - b);
+    if (v.length) out[k] = v.length % 2 ? v[v.length >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2;
+  }
+  return out;
+}
+
+// input: { metrics, faults:[{id, severity, count?}] , n? (swings in session) }
+export function coachReport(input, { lang = 'en', heightCm = 178, session = false } = {}) {
+  const T = R[lang] || R.en;
+  const m = input.metrics || {}, n = input.n || 1;
+  const faults = (input.faults || []).filter(f => f.severity >= 0.15 || f.count);
+  const ids = new Set(faults.map(f => f.id));
+  const rep = { title: session ? T.titleSession(n) : T.titleSwing, chain: [], root: '', plan: [], targets: [], headings: { chain: T.chainH, root: T.rootH, plan: T.planH, targets: T.targetsH } };
+  if (!faults.length) { rep.root = T.noFaults; rep.speech = `${T.readIntro} ${T.noFaults}`; return rep; }
+  const tag = f => (session && f.count ? ' ' + T.seen(f.count, n) : '');
+  const shankChain = faults.some(f => SHANK_CHAIN.includes(f.id));
+  // 1) the chain, in the order things happen in the swing
+  const ordered = [...faults].sort((a, b) => PHASE_ORDER.indexOf((FAULT_LINK[a.id] || ['impact'])[0]) - PHASE_ORDER.indexOf((FAULT_LINK[b.id] || ['impact'])[0]));
+  const postureEarly = (ids.has('early_extension') || ids.has('stand_up')) && ((m.trailKneeTop ?? 0) >= 165 || (m.headHeightTop ?? 0) <= -0.08);
+  let addedPosture = false, addedArms = false;
+  for (const f of ordered) {
+    const phase = (FAULT_LINK[f.id] || ['impact'])[0];
+    if (phase !== 'address' && postureEarly && !addedPosture) {
+      rep.chain.push(T.backswingPosture((m.trailKneeTop ?? 0) >= 165 ? fmtMetric('trailKneeTop', m.trailKneeTop, { heightCm, lang }) : '', (m.headHeightTop ?? 0) <= -0.08 ? fmtMetric('headHeightTop', m.headHeightTop, { heightCm, lang, abs: true }) : ''));
+      addedPosture = true;
+    }
+    if (phase === 'impact' && !addedArms && (ids.has('stop_start') || ids.has('rushed_transition')) && shankChain) { rep.chain.push(T.topToArms); addedArms = true; }
+    rep.chain.push(faultLine(f, m, lang, heightCm) + tag(f));
+    if ((f.id === 'restricted_turn') && (ids.has('sway') || ids.has('reverse_pivot'))) rep.chain.push(T.slideLock);
+  }
+  if (shankChain) rep.chain.push(T.result);
+  // 2) root cause
+  const first = faults[0];
+  const ft = faultText(first.id, lang);
+  rep.root = SHANK_CHAIN.includes(first.id) ? T.rootPosture : first.id === 'stop_start' || first.id === 'rushed_transition' ? T.rootRhythm
+    : first.id === 'sway' || first.id === 'reverse_pivot' ? T.rootSway : T.rootGeneric(ft.title);
+  // 3) plan: week 1 = root cause, week 2 = next fault from a different area, week 3 = together
+  const second = faults.find(f => f.id !== first.id && (FAULT_LINK[f.id] || [])[0] !== (FAULT_LINK[first.id] || [])[0]) || faults[1];
+  const weekOf = (f, title) => { const t = faultText(f.id, lang); return { title, items: [t.drill, ...(t.steps || []).slice(0, 2), T.thought(t.cue)], id: f.id }; };
+  rep.plan.push({ week: T.week(1), ...weekOf(first, T.w1(ft.title)) });
+  if (second) rep.plan.push({ week: T.week(2), ...weekOf(second, T.w2(faultText(second.id, lang).title)) });
+  rep.plan.push({ week: T.week(second ? 3 : 2), title: T.w3, items: [T.w3a, T.w3b(first.id), T.w3c] });
+  // 4) measurable targets for the faults we are fixing
+  for (const f of [first, second].filter(Boolean)) for (const k of (FAULT_LINK[f.id] || [0, []])[1]) {
+    const v = m[k]; const M = METRICS[k];
+    if (!Number.isFinite(v) || !M || rep.targets.some(t => t.key === k)) continue;
+    if (v >= M.ideal[0] && v <= M.ideal[1]) continue;
+    rep.targets.push({ key: k, name: metricName(k, lang), now: fmtMetric(k, v, { heightCm, lang }), target: v > M.ideal[1] ? T.under(fmtMetric(k, M.ideal[1], { heightCm, lang })) : T.over(fmtMetric(k, M.ideal[0], { heightCm, lang })) });
+  }
+  rep.speech = [T.readIntro, T.chainH + '.', ...rep.chain, T.rootH + '.', rep.root, T.planH + '.', ...rep.plan.map(p => `${p.week}. ${p.title}. ${p.items[0]} ${p.items[p.items.length - 1]}`)].join(' ');
+  return rep;
 }

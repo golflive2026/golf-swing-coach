@@ -60,7 +60,7 @@
   <!-- LIBRARY -->
   <section id="tab-library" class="tab">
     <div class="section-head"><h2 data-t="hLibrary">Swing library</h2><span id="libStats" class="muted"></span></div>
-    <button class="btn primary wide lib-send" id="libSend" data-t="sendAll">📤 Send all my swings to Claude</button>
+    <button class="btn primary wide lib-send" id="libSend">📤 Send new swings to Claude</button>
     <div class="filters" id="libFilters">
       <button class="chip active" data-f="all">All</button>
       <button class="chip" data-f="face-on">Face-on</button>
@@ -143,6 +143,16 @@
   </div>
 </div>
 
+<!-- FULL COACH REPORT -->
+<div class="sheet hidden" id="report">
+  <div class="sheet-head"><button class="icon-btn" id="rClose" aria-label="Close">✕</button><div class="sheet-title" id="rTitle">Coach report</div><span></span></div>
+  <div class="sheet-body">
+    <button class="btn primary wide" id="rRead">🔊 Read it to me</button>
+    <div id="rBody"></div>
+    <button class="btn secondary wide" id="rPractice">Practice week 1 now</button>
+  </div>
+</div>
+
 <!-- SWING PICKER (compare) -->
 <div class="sheet hidden" id="picker">
   <div class="sheet-head"><button class="icon-btn" id="pClose" aria-label="Close">✕</button><div class="sheet-title" id="pTitle">Compare with…</div><span></span></div>
@@ -187,6 +197,8 @@
       <label>After each swing say <select id="setCue"><option value="short">Just the one fix</option><option value="detailed">Score, tempo and fix</option><option value="off">Nothing</option></select></label>
       <label>Voice <select id="setVoice"></select></label>
       <label>Voice speed <input type="range" id="setRate" min="0.7" max="1.3" step="0.05"></label>
+      <button class="btn secondary" id="btnVoiceTest" type="button">🔊 Test the voice</button>
+      <div class="muted small" id="voiceInfo"></div>
       <label>Camera <select id="setCamera"><option value="environment">Back camera</option><option value="user">Front (selfie) camera</option></select></label>
       <label>Camera frame rate <select id="setFps"><option value="60">60 fps (smoother, if supported)</option><option value="30">30 fps</option></select></label>
       <label>Clip quality <select id="setQuality"><option value="low">Small (~1 MB/swing)</option><option value="med">Balanced (~1.5 MB)</option><option value="high">High (~3 MB)</option></select></label>
