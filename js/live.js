@@ -1,82 +1,90 @@
-// Live swing detector: decides when to start/stop the recorder.
-// Push one pose frame at a time; it emits events through callbacks.
-// States: wait -> armed (golfer at address, recording) -> swing -> follow -> complete
+// Live auto-capture. Recording starts as soon as the golfer stands fairly still in view,
+// and every ~0.35 s the SAME swing finder used for imports scans the recording so far.
+// When a complete swing is found (0.8 s after the finish) the clip is handed over.
+import { findSwings } from './engine.js';
 
-export class LiveDetector {
-  constructor({ ar = 9 / 16, onArm, onRearm, onCancel, onComplete, onStatus } = {}) {
-    Object.assign(this, { ar, onArm, onRearm, onCancel, onComplete, onStatus });
+const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+
+export class AutoCapture {
+  constructor({ ar = 9 / 16, onArm, onRearm, onCancel, onComplete, onStatus, maxClip = 12 } = {}) {
+    Object.assign(this, { ar, onArm, onRearm, onCancel, onComplete, onStatus, maxClip });
     this.reset();
   }
   reset() {
-    this.state = 'wait';
-    this.T = null; this.prev = null; this.stillSince = null;
-    this.armT = 0; this.addrH = 0; this.maxH = -9; this.swingT = 0; this.impactT = 0;
-    this.cooldownUntil = 0; this.midSince = null;
+    this.state = 'idle'; this.frames = []; this.hist = []; this.T = null;
+    this.armT = 0; this.lastCheck = 0; this.lostSince = null; this.cooldownUntil = 0; this.lastStatus = '';
+    this.addrH = null;
   }
-  _status(s, extra) { if (this.onStatus) this.onStatus(s, extra); }
+  _status(s) { if (s !== this.lastStatus) { this.lastStatus = s; this.onStatus && this.onStatus(s); } }
+
+  _still(T) {
+    const h = this.hist;
+    if (h.length < 4 || h[h.length - 1].t - h[0].t < 0.3) return false;
+    const mx = h.reduce((a, p) => a + p.x, 0) / h.length, my = h.reduce((a, p) => a + p.y, 0) / h.length;
+    return h.every(p => Math.hypot(p.x - mx, p.y - my) / T < 0.25);
+  }
 
   push(t, lm) {
+    if (!lm) {
+      if (this.lostSince == null) this.lostSince = t;
+      if (this.state === 'rec' && t - this.lostSince > 3) this._cancel(t);
+      if (this.state === 'idle') this._status('frame');
+      return this.state;
+    }
+    this.lostSince = null;
     const ar = this.ar;
     const P = i => ({ x: lm[i * 3] * ar, y: lm[i * 3 + 1], v: lm[i * 3 + 2] });
     const sh = mid(P(11), P(12)), hp = mid(P(23), P(24)), hands = mid(P(15), P(16));
     const torso = Math.hypot(sh.x - hp.x, sh.y - hp.y);
-    this.T = this.T == null ? torso : this.T * 0.95 + torso * 0.05;
-    const T = this.T;
+    if (torso > 0.02) this.T = this.T == null ? torso : this.T * 0.9 + torso * 0.1;
+    const T = this.T || 0.2;
     const h = (hp.y - hands.y) / T;
-    let spd = 0;
-    if (this.prev && t > this.prev.t) spd = Math.hypot(hands.x - this.prev.hands.x, hands.y - this.prev.hands.y) / T / (t - this.prev.t);
-    this.prev = { t, hands };
-    const feetVisible = Math.min(P(27).v, P(28).v) > 0.4;
-    const headVisible = P(0).v > 0.4;
+    this.hist.push({ t, x: hands.x, y: hands.y, h });
+    while (this.hist.length && t - this.hist[0].t > 0.45) this.hist.shift();
+    const bodyVis = (P(11).v + P(12).v + P(23).v + P(24).v) / 4 > 0.3;
 
-    switch (this.state) {
-      case 'wait': {
-        if (t < this.cooldownUntil) break;
-        if (!feetVisible || !headVisible) { this.stillSince = null; this._status('frame', { feet: feetVisible, head: headVisible }); break; }
-        if (h < -0.2 && spd < 1.0) {
-          if (this.stillSince == null) this.stillSince = t;
-          if (t - this.stillSince >= 0.4) {
-            this.state = 'armed'; this.armT = t; this.addrH = h; this.midSince = null;
-            this._status('armed');
-            this.onArm && this.onArm(t);
-          }
-        } else { this.stillSince = null; this._status('ready'); }
-        break;
-      }
-      case 'armed': {
-        if (h < -0.2) this.addrH = this.addrH * 0.9 + h * 0.1;
-        if (h > this.addrH + 1.0) {
-          this.state = 'swing'; this.swingT = t; this.maxH = h; this._status('swing');
-        } else if (t - this.armT > 10) {
-          // long address / waggles: restart the clip so it stays short
-          this.armT = t; this.onRearm && this.onRearm(t);
-        } else if (h > -0.1) {
-          if (this.midSince == null) this.midSince = t;
-          if (t - this.midSince > 2) this._cancel(t); // walked away / not swinging
-        } else this.midSince = null;
-        break;
-      }
-      case 'swing': {
-        this.maxH = Math.max(this.maxH, h);
-        if (this.maxH - h > 0.5 && h < this.addrH + 0.3) { this.state = 'follow'; this.impactT = t; }
-        else if (t - this.swingT > 3) this._cancel(t);
-        break;
-      }
-      case 'follow': {
-        if (t - this.impactT >= 1.3) {
-          this.state = 'wait'; this.stillSince = null; this.cooldownUntil = t + 0.8;
+    if (this.state === 'idle') {
+      if (t < this.cooldownUntil) return this.state;
+      if (!bodyVis) { this._status('frame'); return this.state; }
+      if (h < 0.5 && this._still(T)) {
+        this.state = 'rec'; this.armT = t; this.frames = []; this.lastCheck = t; this.addrH = h;
+        this._status('armed');
+        this.onArm && this.onArm(t);
+      } else this._status('ready');
+      return this.state;
+    }
+
+    // recording
+    this.frames.push({ t, lm });
+    if (h < this.addrH + 0.3 && this._still(T)) this.addrH = this.addrH * 0.8 + h * 0.2;
+    this._status(h > this.addrH + 0.8 ? 'swing' : 'armed');
+    if (t - this.lastCheck >= 0.35) {
+      this.lastCheck = t;
+      const sw = findSwings(this.frames, ar, { ts: 1 });
+      if (sw.length) {
+        const s = sw[0];
+        if (t - this.frames[s.finish].t >= 0.8) {
+          const frames = this.frames;
+          this.state = 'idle'; this.frames = []; this.hist = []; this.cooldownUntil = t + 0.5;
           this._status('saving');
-          this.onComplete && this.onComplete(t);
+          this.onComplete && this.onComplete(t, frames, s);
+          return this.state;
         }
-        break;
       }
     }
-    return { h, spd, state: this.state };
+    const age = t - this.armT;
+    if (age > this.maxClip) {
+      const recentHigh = this.hist.some(p => p.h > this.addrH + 0.6);
+      if (!recentHigh && this._still(T)) { // waiting at address or idle: restart the clip to keep it short
+        this.armT = t; this.frames = []; this.lastCheck = t; this.addrH = h;
+        this.onRearm && this.onRearm(t);
+      } else if (age > this.maxClip * 2) this._cancel(t);
+    }
+    return this.state;
   }
   _cancel(t) {
-    this.state = 'wait'; this.stillSince = null; this.cooldownUntil = t + 0.3;
+    this.state = 'idle'; this.frames = []; this.hist = []; this.cooldownUntil = t + 0.3;
     this._status('ready');
     this.onCancel && this.onCancel(t);
   }
 }
-const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });

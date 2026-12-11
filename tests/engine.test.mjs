@@ -1,7 +1,7 @@
 // Run: node tests/engine.test.mjs
 import { findSwings, analyze } from '../js/engine.js';
 import { detectFaults, swingScore } from '../js/faults.js';
-import { LiveDetector } from '../js/live.js';
+import { AutoCapture } from '../js/live.js';
 import { AR, faceOnSwing, dtlSwing, session } from './synth.mjs';
 
 let fails = 0;
@@ -76,7 +76,7 @@ if (at8.length) {
 
 // 8. Live detector: arm then complete once per swing, no cancel
 const ev = [];
-const det = new LiveDetector({ ar: AR, onArm: t => ev.push(['arm', t]), onCancel: t => ev.push(['cancel', t]), onComplete: t => ev.push(['done', t]), onRearm: t => ev.push(['rearm', t]) });
+const det = new AutoCapture({ ar: AR, onArm: t => ev.push(['arm', t]), onCancel: t => ev.push(['cancel', t]), onComplete: t => ev.push(['done', t]), onRearm: t => ev.push(['rearm', t]) });
 for (const f of session([faceOnSwing(), dtlSwing()])) det.push(f.t, f.lm);
 console.log('   live events', ev.map(e => e[0] + '@' + e[1].toFixed(2)).join(' '));
 check('live: 2 completes', ev.filter(e => e[0] === 'done').length === 2);

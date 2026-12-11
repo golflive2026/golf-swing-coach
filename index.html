@@ -33,12 +33,16 @@
       <div class="pill" id="statusPill">Camera off</div>
       <div class="counter hidden" id="swingCounter">0</div>
       <div class="rec-dot hidden" id="recDot">● REC</div>
+      <button class="flip-btn" id="btnFlip" aria-label="Switch camera">⟲</button>
+      <div class="track-info" id="trackInfo"></div>
     </div>
     <div class="actions">
       <button id="btnCam" class="btn primary">Start camera</button>
-      <label class="btn secondary">Import video<input type="file" accept="video/*" id="fileImport" hidden></label>
+      <label class="btn secondary">Import video<input type="file" accept="video/*" id="fileImport" multiple hidden></label>
     </div>
+    <div id="importReport"></div>
     <div id="lastSwing"></div>
+    <button class="btn small wide ghost" id="btnDiag">Missed a swing? Send tracking data to Claude</button>
     <details class="card setup">
       <summary>How to film (1–3 angles)</summary>
       <ol>
@@ -46,6 +50,7 @@
         <li><b>Down-the-line</b> (best for <b>shanks</b>, early extension, posture, distance from ball): phone behind you, on the line of your hands pointing at the target, about 3 m back.</li>
         <li>Portrait or landscape both work. Head, feet <i>and</i> club must be in frame the whole swing.</li>
         <li>Just hit balls. Recording starts when you settle at address and stops after your finish. Only real swings are kept.</li>
+        <li>Watch the small <b>AI fps</b> number: above 15 is good. If it is lower, pick the Fast model in Settings.</li>
         <li>For true slow motion: film with the iPhone <b>Slo-Mo</b> camera, then <b>Import video</b>. I find every swing in the long video, cut it from address to finish and compress it.</li>
         <li>Several phones? Run the app on each one. Every swing is tagged with its angle.</li>
       </ol>
@@ -174,7 +179,7 @@
 </div>
 
 <div class="modal hidden" id="busy">
-  <div class="busy-box"><div class="spinner"></div><p id="busyText">Working…</p><div class="pbar"><div id="busyBar"></div></div>
+  <div class="busy-box"><div class="busy-video hidden" id="busyVideo"><canvas id="busyOverlay"></canvas></div><div class="spinner"></div><p id="busyText">Working…</p><div class="pbar"><div id="busyBar"></div></div>
   <button class="btn small" id="busyCancel">Cancel</button></div>
 </div>
 <div id="toast"></div>

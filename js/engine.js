@@ -25,6 +25,27 @@ function angle(a, b, c) { // angle at b, degrees
 }
 
 // ---------- signal preparation ----------
+// Median filter kills single-frame glitches (wrists jumping during the fast downswing),
+// then a light moving average removes jitter.
+function medianFilter(arr, w = 2) {
+  const n = arr.length, out = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const xs = [], ys = [];
+    for (let k = Math.max(0, i - w); k <= Math.min(n - 1, i + w); k++) { xs.push(arr[k].x); ys.push(arr[k].y); }
+    xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
+    out[i] = { x: xs[xs.length >> 1], y: ys[ys.length >> 1] };
+  }
+  return out;
+}
+function movingAvg(arr) {
+  const n = arr.length;
+  return arr.map((_, i) => {
+    let x = 0, y = 0, c = 0;
+    for (let k = Math.max(0, i - 1); k <= Math.min(n - 1, i + 1); k++) { x += arr[k].x; y += arr[k].y; c++; }
+    return { x: x / c, y: y / c };
+  });
+}
+
 export function prepare(frames, ar = 9 / 16) {
   const n = frames.length;
   const pt = (f, i) => ({ x: f.lm[i * 3] * ar, y: f.lm[i * 3 + 1], v: f.lm[i * 3 + 2] });
@@ -38,132 +59,143 @@ export function prepare(frames, ar = 9 / 16) {
     torso.push(dist(sh, hp));
   }
   const T = median(torso) || 0.25;
-  const smooth = arr => arr.map((_, i) => {
-    let x = 0, y = 0, c = 0;
-    for (let k = Math.max(0, i - 1); k <= Math.min(n - 1, i + 1); k++) { x += arr[k].x; y += arr[k].y; c++; }
-    return { x: x / c, y: y / c };
-  });
-  const hands = smooth(handsRaw), hp = smooth(hpRaw), sh = smooth(shRaw);
-  const h = hands.map((p, i) => (hp[i].y - p.y) / T); // hand height, torso units (0 = hip level)
-  const spd = hands.map((p, i) => {
-    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+  // filter strength adapts to the pose frame rate: at low fps the downswing is only 3-4 frames
+  const dts = []; for (let i = 1; i < n; i++) dts.push(t[i] - t[i - 1]);
+  const fps = 1 / (median(dts) || 1 / 30);
+  const filt = fps >= 24 ? a => movingAvg(medianFilter(a, 2)) : fps >= 16 ? a => medianFilter(a, 1).map((p, i, arr) => i && i < arr.length - 1 ? { x: (arr[i - 1].x + 2 * p.x + arr[i + 1].x) / 4, y: (arr[i - 1].y + 2 * p.y + arr[i + 1].y) / 4 } : p) : a => medianFilter(a, 1);
+  const hands = filt(handsRaw), hp = movingAvg(medianFilter(hpRaw, 2)), sh = filt(shRaw);
+  const h = hands.map((p, i) => (hp[i].y - p.y) / T); // hand height in torso units (0 = hip level)
+  const spd = hands.map((p, i) => { // hand speed, torso lengths per second, over a ~5-frame window
+    const a = Math.max(0, i - 2), b = Math.min(n - 1, i + 2);
     const dt = t[b] - t[a];
     return dt > 0 ? dist(hands[b], hands[a]) / T / dt : 0;
   });
-  // point accessor averaged over i-1..i+1 to reduce jitter
-  const at = (i, lm) => {
+  const at = (i, lm) => { // landmark averaged over i-1..i+1
     let x = 0, y = 0, v = 0, c = 0;
     for (let k = Math.max(0, i - 1); k <= Math.min(n - 1, i + 1); k++) {
       const p = pt(frames[k], lm); x += p.x; y += p.y; v += p.v; c++;
     }
     return { x: x / c, y: y / c, v: v / c };
   };
-  return { n, t, T, h, spd, hands, hp, sh, at, ar };
+  return { n, t, T, h, spd, hands, hp, sh, at, ar, fps };
 }
 
-const idxAtTime = (t, time, from = 0) => {
-  for (let i = from; i < t.length; i++) if (t[i] >= time) return i;
-  return t.length - 1;
-};
-
 // ---------- swing finding ----------
-// ts = time scale (1 for real-time video, 4 or 8 for slowed Slo-Mo exports)
+// A swing = hands rise from a low, fairly still address to a high top, then drop fast to impact.
+// All thresholds are relative to the swing's own range, so body size, camera distance and
+// angle don't matter. ts = time scale (1 real-time, 4/8 for slowed Slo-Mo exports).
 export function findSwings(frames, ar, { ts = 1 } = {}) {
-  if (frames.length < 15) return [];
+  if (frames.length < 8) return [];
   const S = prepare(frames, ar);
-  const { t, h, spd, n } = S;
-  const LOW = -0.2;
+  const { t, h, n } = S;
   const swings = [];
   let skipUntil = -Infinity;
-  const win = 0.25 * ts;
   for (let i = 1; i < n - 1; i++) {
-    if (t[i] < skipUntil || h[i] < 0.4) continue;
-    // local max within +-win
+    if (t[i] < skipUntil || h[i] < 0.15) continue;
     let isMax = true;
-    for (let k = i - 1; k >= 0 && t[i] - t[k] <= win; k--) if (h[k] > h[i]) { isMax = false; break; }
+    for (let k = i - 1; k >= 0 && t[i] - t[k] <= 0.3 * ts; k--) if (h[k] > h[i]) { isMax = false; break; }
+    if (isMax) for (let k = i + 1; k < n && t[k] - t[i] <= 0.3 * ts; k++) if (h[k] > h[i]) { isMax = false; break; }
     if (!isMax) continue;
-    for (let k = i + 1; k < n && t[k] - t[i] <= win; k++) if (h[k] > h[i]) { isMax = false; break; }
-    if (!isMax) continue;
-    // hands were low before (address) and low after (impact)
-    let j = -1;
-    for (let k = i - 1; k >= 0 && t[i] - t[k] <= 2.5 * ts; k--) if (h[k] < LOW) { j = k; break; }
-    let kk = -1;
-    for (let k = i + 1; k < n && t[k] - t[i] <= 1.0 * ts; k++) if (h[k] < LOW) { kk = k; break; }
-    if (j < 0 || kk < 0) continue;
-    let lowBefore = Infinity;
-    for (let k = j; k >= 0 && t[j] - t[k] <= 1.0 * ts; k--) lowBefore = Math.min(lowBefore, h[k]);
-    if (h[i] - lowBefore < 0.9) continue; // not a full-enough motion (waggle)
-    const up = t[i] - t[j], down = t[kk] - t[i];
-    if (up < down * 1.2) continue; // finish/follow-through shape (fast up, slow down)
-    let peak = 0;
-    for (let k = i; k <= kk; k++) peak = Math.max(peak, spd[k]);
-    if (peak < 3 / ts) continue;
+    let lowB = Infinity, lowA = Infinity;
+    for (let k = i - 1; k >= 0 && t[i] - t[k] <= 3 * ts; k--) lowB = Math.min(lowB, h[k]);
+    for (let k = i + 1; k < n && t[k] - t[i] <= 1.0 * ts; k++) lowA = Math.min(lowA, h[k]);
+    const range = h[i] - lowB;
+    if (!(range >= 0.8) || !(h[i] - lowA >= 0.45 * range)) continue;
     const seg = segment(S, i, ts);
     if (!seg) continue;
     swings.push(seg);
-    let endHigh = seg.finish;
-    while (endHigh < n - 1 && h[endHigh] > 0) endHigh++;
-    skipUntil = t[endHigh] + 0.3 * ts;
+    let e = seg.finish;
+    const hiLevel = h[seg.impact] + 0.4 * (h[seg.finish] - h[seg.impact]);
+    while (e < n - 1 && h[e] > hiLevel) e++;
+    skipUntil = t[e] + 0.3 * ts;
   }
   return swings;
 }
 
-// Locate the 8 key positions around a backswing top index.
+// Sub-frame time where h crosses `level` between frames k-1 and k.
+function crossTime(t, h, k, level) {
+  if (k <= 0) return t[k];
+  const a = h[k - 1], b = h[k];
+  if (a === b) return t[k];
+  const u = clamp((level - a) / (b - a), 0, 1);
+  return t[k - 1] + u * (t[k] - t[k - 1]);
+}
+
+// Locate the 9 key positions around a backswing top index.
 export function segment(S, topGuess, ts = 1) {
   const { t, h, spd, hands, T, n } = S;
-  // address: latest still frame with low hands in the 3 s before top
-  const startI = idxAtTime(t, t[topGuess] - 3 * ts);
-  let address = -1;
-  for (let k = topGuess - 1; k >= startI; k--) {
-    if (h[k] < -0.2 && spd[k] < 1.2 / ts) { address = k; break; }
-  }
-  if (address < 0) {
-    for (let k = startI; k < topGuess; k++) if (h[k] < -0.2) { address = k; break; }
-  }
-  if (address < 0) return null;
-  const A = hands[address];
-  let takeaway = -1;
-  for (let k = address + 1; k < topGuess; k++) if (dist(hands[k], A) / T > 0.05) { takeaway = Math.max(address, k - 1); break; }
-  if (takeaway < 0) return null;
-  // refine top = max hand height between takeaway and +1 s after guess
   let top = topGuess;
-  for (let k = takeaway; k < n && t[k] <= t[topGuess] + 0.3 * ts; k++) if (h[k] > h[top]) top = k;
-  // reject if the hands came back down between takeaway and top (that was another swing's impact)
-  let rose = false;
-  for (let k = takeaway; k <= top; k++) { if (h[k] > 0.4) rose = true; else if (rose && h[k] < -0.1) return null; }
-  const hA = h[address];
-  // impact: hands back to address height
-  let impact = -1;
-  for (let k = top + 1; k < n && t[k] - t[top] <= 1.0 * ts; k++) if (h[k] <= hA + 0.05) { impact = k; break; }
-  if (impact < 0) {
-    let best = -1;
-    for (let k = top + 1; k < n && t[k] - t[top] <= 1.0 * ts; k++) if (best < 0 || h[k] < h[best]) best = k;
-    if (best < 0 || h[best] > hA + 0.5) return null;
-    impact = best;
+  // low level in the 3 s before the top
+  let lowB = Infinity;
+  for (let k = topGuess - 1; k >= 0 && t[topGuess] - t[k] <= 3 * ts; k--) lowB = Math.min(lowB, h[k]);
+  const range = h[top] - lowB;
+  const lowZone = lowB + 0.3 * range;
+  // end of the low run right before the backswing
+  let k1 = -1;
+  for (let k = top - 1; k >= 0 && t[top] - t[k] <= 3 * ts; k--) if (h[k] < lowZone) { k1 = k; break; }
+  if (k1 < 0) return null;
+  // address = stillest frame in the low run within 1.5 s before k1 (latest if tied)
+  let address = k1, best = Infinity;
+  for (let k = k1; k >= 0 && t[k1] - t[k] <= 1.5 * ts && h[k] < lowZone; k--) {
+    if (spd[k] < best - 0.15 / ts) { best = spd[k]; address = k; }
   }
-  // finish: highest hands within 1.5 s after impact
+  // reference hand position at address: median over ~0.2 s
+  const ref = [];
+  for (let k = address; k >= 0 && t[address] - t[k] <= 0.2 * ts; k--) ref.push(hands[k]);
+  const A = { x: median(ref.map(p => p.x)), y: median(ref.map(p => p.y)) };
+  let takeaway = -1;
+  for (let k = address + 1; k <= top; k++) if (dist(hands[k], A) / T > 0.08) { takeaway = Math.max(address, k - 1); break; }
+  if (takeaway < 0) return null;
+  for (let k = takeaway; k < n && t[k] <= t[topGuess] + 0.3 * ts; k++) if (h[k] > h[top]) top = k;
+  { // on a plateau take the earliest frame that is (almost) at the max
+    const tol = 0.02 * (h[top] - lowB);
+    for (let k = takeaway; k < top; k++) if (h[k] >= h[top] - tol) { top = k; break; }
+  }
+  if (t[top] - t[k1] > 1.5 * ts) return null; // hands sat high for long: a held finish, not a backswing
+  const hA = h[address];
+  const rng = h[top] - hA;
+  if (rng < 0.8) return null;
+  // impact: hands back down to address height (sub-frame timing by interpolation)
+  const win = k => k < n && t[k] - t[top] <= 1.0 * ts;
+  let impact = -1, impLevel = hA + 0.05 * rng;
+  for (let k = top + 1; win(k); k++) if (h[k] <= impLevel) { impact = k; break; }
+  if (impact < 0) { impLevel = hA + 0.2 * rng; for (let k = top + 1; win(k); k++) if (h[k] <= impLevel) { impact = k; break; } }
+  if (impact < 0) {
+    let b = -1;
+    for (let k = top + 1; win(k); k++) if (b < 0 || h[k] < h[b]) b = k;
+    if (b < 0 || h[b] > hA + 0.6 * rng) return null;
+    impact = b; impLevel = h[b];
+  }
+  // lowest hand point just after the impact crossing: best frame for impact body measurements
+  let impactLow = impact;
+  for (let k = impact + 1; k < n && t[k] - t[impact] <= 0.12 * ts; k++) if (h[k] < h[impactLow]) impactLow = k;
   let finish = impact;
   for (let k = impact + 1; k < n && t[k] - t[impact] <= 1.5 * ts; k++) if (h[k] > h[finish]) finish = k;
   const firstAfter = (from, to, pred) => { for (let k = from; k <= to; k++) if (pred(k)) return k; return -1; };
-  const halfBack = firstAfter(takeaway, top, k => h[k] >= 0) ; // hands hip high going back
-  const armParallel = firstAfter(takeaway, top, k => h[k] >= 0.6);
-  const halfDown = firstAfter(top, impact, k => h[k] <= 0.2);
-  const followThrough = firstAfter(impact, finish, k => h[k] >= 0);
   const fix = (v, a, b) => (v < 0 ? Math.round((a + b) / 2) : v);
   const pos = {
     address, takeaway,
-    halfBack: fix(halfBack, takeaway, top),
-    armParallel: fix(armParallel, takeaway, top),
+    halfBack: fix(firstAfter(takeaway, top, k => h[k] >= hA + 0.35 * rng), takeaway, top),
+    armParallel: fix(firstAfter(takeaway, top, k => h[k] >= hA + 0.65 * rng), takeaway, top),
     top,
-    halfDown: fix(halfDown, top, impact),
+    halfDown: fix(firstAfter(top, impact, k => h[k] <= hA + 0.45 * rng), top, impact),
     impact,
-    followThrough: fix(followThrough, impact, finish),
+    followThrough: fix(firstAfter(impact, finish, k => h[k] >= hA + 0.35 * rng), impact, finish),
     finish,
   };
-  const backswing = (t[top] - t[takeaway]) / ts;
-  const downswing = (t[impact] - t[top]) / ts;
-  if (downswing <= 0.05 || downswing > 0.9 || backswing < 0.2 || backswing > 3) return null;
-  return { ...pos, ts, times: Object.fromEntries(Object.entries(pos).map(([k, v]) => [k, t[v]])) };
+  const times = Object.fromEntries(Object.entries(pos).map(([k, v]) => [k, t[v]]));
+  // sub-frame timing for tempo (matters at low pose frame rates)
+  if (top > 0 && top < n - 1) {
+    const a = h[top - 1], b = h[top], c = h[top + 1], den = a - 2 * b + c;
+    const off = den ? clamp(0.5 * (a - c) / den, -0.5, 0.5) : 0;
+    times.top = t[top] + off * ((t[top + 1] - t[top - 1]) / 2);
+  }
+  if (h[impact] <= impLevel) times.impact = crossTime(t, h.map(v => -v), impact, -impLevel);
+  const backswing = (times.top - times.takeaway) / ts;
+  const downswing = (times.impact - times.top) / ts;
+  if (downswing <= 0.06 || downswing > 0.8 || backswing < 0.2 || backswing > 3.5) return null;
+  if (downswing > backswing * 1.1) return null; // fast-up / slow-down = follow-through, not a swing
+  return { ...pos, impactLow, ts, times };
 }
 
 // ---------- metrics ----------
@@ -185,13 +217,13 @@ export function analyze(frames, ar, seg, { hand = 'R' } = {}) {
     sh: mid(P(i, LM.ls), P(i, LM.rs)), hp: mid(P(i, LM.lh), P(i, LM.rh)),
     hands: mid(P(i, LM.lw), P(i, LM.rw)), nose: P(i, LM.nose),
   });
-  const a = seg.address, top = seg.top, imp = seg.impact, fin = seg.finish;
+  const a = seg.address, top = seg.top, imp = seg.impactLow ?? seg.impact, fin = seg.finish;
   const A = mids(a), TP = mids(top), I = mids(imp), F = mids(fin);
   const swA = Math.abs(P(a, LM.ls).x - P(a, LM.rs).x);
   const view = swA / T > 0.5 ? 'face-on' : 'down-the-line';
   const m = {};
-  m.backswingTime = (t[top] - t[seg.takeaway]) / seg.ts;
-  m.downswingTime = (t[imp] - t[top]) / seg.ts;
+  m.backswingTime = (seg.times.top - seg.times.takeaway) / seg.ts;
+  m.downswingTime = (seg.times.impact - seg.times.top) / seg.ts;
   m.tempo = m.backswingTime / m.downswingTime;
   m.backswingLength = h[top] - h[a];
 

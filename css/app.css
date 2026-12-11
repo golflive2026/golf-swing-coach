@@ -39,7 +39,7 @@ main { padding: 12px 14px 20px; max-width: 760px; margin: 0 auto; }
 .stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .stage-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: var(--muted); padding: 20px; }
 .stage-empty .big { font-size: 40px; margin-bottom: 10px; }
-.pill { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: rgba(0,0,0,.65); padding: 7px 14px; border-radius: 999px; font-weight: 700; font-size: 14px; white-space: nowrap; max-width: 92%; overflow: hidden; text-overflow: ellipsis; }
+.pill { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: rgba(0,0,0,.65); padding: 7px 14px; border-radius: 999px; font-weight: 700; font-size: 14px; white-space: nowrap; max-width: 68%; overflow: hidden; text-overflow: ellipsis; }
 .pill.armed { background: rgba(61,220,132,.9); color: #04140B; } .pill.swing { background: rgba(255,90,90,.92); }
 .pill.warn { background: rgba(255,176,32,.92); color: #1a1000; }
 .counter { position: absolute; right: 12px; bottom: 12px; background: rgba(0,0,0,.65); padding: 6px 12px; border-radius: 12px; font-weight: 800; font-size: 20px; }
@@ -139,3 +139,11 @@ main { padding: 12px 14px 20px; max-width: 760px; margin: 0 auto; }
 #toast { position: fixed; left: 50%; bottom: calc(86px + var(--safe-b)); transform: translateX(-50%) translateY(20px); opacity: 0; transition: .25s; z-index: 90;
   background: #F3FFF7; color: #04140B; font-weight: 700; padding: 10px 16px; border-radius: 12px; max-width: 90vw; text-align: center; pointer-events: none; }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+.flip-btn { position: absolute; right: 10px; top: 10px; width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 24px; }
+.track-info { position: absolute; left: 12px; top: 54px; font-size: 11px; color: rgba(255,255,255,.75); background: rgba(0,0,0,.45); padding: 2px 6px; border-radius: 6px; }
+.track-info:empty { display: none; }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--muted); font-weight: 500; }
+.busy-video { position: relative; width: 100%; margin: 0 auto; border-radius: 12px; overflow: hidden; background: #000; }
+.busy-video .scan-video { width: 100%; display: block; }
+.busy-video canvas { position: absolute; inset: 0; height: 100%; }

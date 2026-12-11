@@ -2,11 +2,12 @@
 import { findSwings } from './engine.js';
 import { pickMime, BITRATES } from './recorder.js';
 
-export function makeVideo(src) {
+export function makeVideo(src, host = null) {
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.setAttribute('playsinline', ''); v.preload = 'auto';
-  v.style.cssText = 'position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:0';
-  document.body.appendChild(v);
+  // iOS only decodes frames reliably for videos that are actually on screen
+  if (host) { v.className = 'scan-video'; host.prepend(v); }
+  else { v.style.cssText = 'position:fixed;left:0;top:0;width:4px;height:4px;opacity:0.01;pointer-events:none'; document.body.appendChild(v); }
   v.src = src;
   return v;
 }
@@ -65,35 +66,44 @@ function playFrames(v, until, cb) {
   });
 }
 
-// Pass 1: scan whole video, find swings. Tries real-time then slowed (4x, 8x) speeds.
-export async function scanVideo(file, pose, onProgress) {
+// Pass 1: track the whole video at normal speed, then find swings.
+// Tries real-time and slowed (2x, 4x, 8x) time scales and keeps the one that finds most swings.
+export async function scanVideo(file, pose, { host, onProgress, onFrame, onVideo } = {}) {
   const url = URL.createObjectURL(file);
-  const v = makeVideo(url);
+  const v = makeVideo(url, host);
   try {
     await loaded(v);
+    onVideo && onVideo(v);
     const dur = v.duration;
-    v.playbackRate = dur > 45 ? 2 : 1;
+    v.playbackRate = 1;
     const frames = [];
+    let seen = 0;
     await seek(v, 0);
     await playFrames(v, dur, mt => {
+      seen++;
       const lm = pose.detect(v, performance.now());
       if (lm) frames.push({ t: mt, lm });
+      onFrame && onFrame(lm);
       onProgress && onProgress(Math.min(0.99, mt / dur));
     });
     const ar = v.videoWidth / v.videoHeight;
-    let swings = [], ts = 1;
-    for (const s of [1, 4, 8]) {
-      swings = findSwings(frames, ar, { ts: s });
-      if (swings.length) { ts = s; break; }
+    // most swings wins; on a tie, the time scale whose downswing is closest to a real ~0.3 s
+    let swings = [], ts = 1, bestErr = Infinity;
+    for (const s of [1, 2, 4, 8]) {
+      const found = findSwings(frames, ar, { ts: s });
+      if (!found.length) continue;
+      const ds = found.map(f => (f.times.impact - f.times.top) / s).sort((a, b) => a - b);
+      const err = Math.abs(ds[ds.length >> 1] - 0.3);
+      if (found.length > swings.length || (found.length === swings.length && err < bestErr)) { swings = found; ts = s; bestErr = err; }
     }
-    return { url, video: v, ar, ts, swings, frames, duration: dur };
+    return { url, video: v, ar, ts, swings, frames, duration: dur, coverage: seen ? Math.round(100 * frames.length / seen) : 0 };
   } catch (e) {
     v.remove(); URL.revokeObjectURL(url); throw e;
   }
 }
 
 // Pass 2: re-encode one swing window into a small clip and run pose on every frame.
-export async function cutClip(v, start, end, pose, { quality = 'med', maxSide = 720 } = {}) {
+export async function cutClip(v, start, end, pose, { quality = 'med', maxSide = 720, onFrame } = {}) {
   const s = Math.min(1, maxSide / Math.max(v.videoWidth, v.videoHeight));
   const c = document.createElement('canvas');
   c.width = Math.round(v.videoWidth * s / 2) * 2; c.height = Math.round(v.videoHeight * s / 2) * 2;
@@ -117,6 +127,7 @@ export async function cutClip(v, start, end, pose, { quality = 'med', maxSide = 
     const now = performance.now();
     const lm = pose.detect(v, now);
     if (lm) frames.push({ t: (now - t0) / 1000, lm });
+    onFrame && onFrame(lm);
   });
   rec.stop();
   await stopped;

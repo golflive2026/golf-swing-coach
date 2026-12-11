@@ -1,6 +1,6 @@
 import { findSwings, analyze, METRICS, metricStatus, POSITIONS } from './engine.js';
 import { detectFaults, swingScore, sessionPriority, FAULT_BY_ID, GRIP_LESSON } from './faults.js';
-import { LiveDetector } from './live.js';
+import { AutoCapture } from './live.js';
 import { ClipRecorder, BITRATES, pickMime } from './recorder.js';
 import * as store from './store.js';
 import { drawSkeleton, drawRefs, FAULT_PARTS, nearestFrame } from './draw.js';
@@ -25,6 +25,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
+const APP_VERSION = '1.1';
 const DEFAULTS = { hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 1, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
 const saveSettings = () => { localStorage.setItem('gsc-settings', JSON.stringify(settings)); configureVoice({ on: settings.voiceOn, rate: settings.rate, voiceName: settings.voiceName }); };
@@ -72,48 +73,58 @@ async function getPose() {
 
 // ---------------- live capture ----------------
 const cam = $('#cam'), camCanvas = $('#camOverlay'), camCtx = camCanvas.getContext('2d');
-const L = { on: false, stream: null, rec: null, det: null, frames: [], recStart: 0, ar: 9 / 16, count: 0, queue: Promise.resolve(),
-  frameIssueSince: null, frameTipSpoken: 0, wake: null, sessionSwings: [], vfc: 0 };
+const L = { on: false, stream: null, rec: null, cap: null, recStart: 0, ar: 9 / 16, count: 0, queue: Promise.resolve(),
+  frameIssueSince: null, frameTipSpoken: 0, wake: null, sessionSwings: [], diag: [], fpsT: [], starting: false };
 
 function setPill(text, cls = '') { const p = $('#statusPill'); p.textContent = text; p.className = 'pill ' + cls; }
 
+async function openStream() {
+  const want = { facingMode: settings.camera, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: +settings.fps } };
+  try { return await navigator.mediaDevices.getUserMedia({ audio: false, video: want }); }
+  catch (e) { // some phones reject 60 fps / exact sizes: fall back to anything
+    return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: settings.camera } });
+  }
+}
+
 async function startCamera() {
+  if (L.starting) return;
+  L.starting = true;
+  try { await startCameraInner(); } finally { L.starting = false; }
+}
+async function startCameraInner() {
   unlockVoice();
   if (!navigator.mediaDevices?.getUserMedia) { toast('Camera not available. Open the app over https in Safari or Chrome.'); return; }
   if (pickMime() === null) { toast('This browser cannot record video. Update iOS / use Safari or Chrome.'); return; }
-  try {
-    L.stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: settings.camera, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: +settings.fps } },
-    });
-  } catch (e) { toast('Camera permission needed: ' + e.message, 4000); return; }
+  try { L.stream = await openStream(); } catch (e) { toast('Camera permission needed: ' + e.message, 4000); return; }
   cam.srcObject = L.stream;
+  cam.style.transform = camCanvas.style.transform = settings.camera === 'user' ? 'scaleX(-1)' : '';
   await cam.play().catch(() => {});
   if (!cam.videoWidth) await new Promise(r => cam.addEventListener('loadedmetadata', r, { once: true }));
-  try { await getPose(); } catch (e) { toast('Could not load the AI model. Check your connection. ' + e.message, 5000); stopCamera(); return; }
+  try { await getPose(); } catch (e) { toast('Could not load the AI model. Check your connection. ' + e.message, 5000); stopCamera(true); return; }
   L.ar = cam.videoWidth / cam.videoHeight;
   $('#stage').style.aspectRatio = `${cam.videoWidth} / ${cam.videoHeight}`;
   camCanvas.width = cam.videoWidth; camCanvas.height = cam.videoHeight;
   L.rec = new ClipRecorder(L.stream, { bitrate: BITRATES[settings.quality] });
-  L.det = new LiveDetector({
+  const startClip = t => { enqueue(() => L.rec.start().then(p => { L.recStart = p / 1000; })); L.recStart = t; };
+  L.cap = new AutoCapture({
     ar: L.ar,
-    onArm: () => { L.frames = []; L.recStart = performance.now() / 1000; enqueue(() => L.rec.start().then(p => { L.recStart = p / 1000; })); $('#recDot').classList.remove('hidden'); },
-    onRearm: () => { L.frames = []; L.recStart = performance.now() / 1000; enqueue(() => L.rec.start().then(p => { L.recStart = p / 1000; })); },
-    onCancel: () => { L.frames = []; enqueue(async () => L.rec.discard()); $('#recDot').classList.add('hidden'); },
-    onComplete: () => {
-      const frames = L.frames.map(f => ({ t: +(f.t - L.recStart).toFixed(4), lm: f.lm })).filter(f => f.t >= 0);
-      L.frames = [];
+    onArm: t => { startClip(t); $('#recDot').classList.remove('hidden'); },
+    onRearm: t => startClip(t),
+    onCancel: () => { enqueue(async () => L.rec.discard()); $('#recDot').classList.add('hidden'); },
+    onComplete: (t, frames) => {
       $('#recDot').classList.add('hidden');
       enqueue(async () => {
         const blob = await L.rec.stop();
-        if (blob && blob.size) processLiveClip(blob, frames);
+        const rel = frames.map(f => ({ t: +(f.t - L.recStart).toFixed(4), lm: f.lm }));
+        if (blob && blob.size) processLiveClip(blob, rel);
       });
     },
-    onStatus: s => {
-      if (s === 'armed') setPill('Recording · swing when ready', 'armed');
-      else if (s === 'swing') setPill('Swing!', 'swing');
-      else if (s === 'saving') setPill('Analysing…');
-      else if (s === 'ready') setPill('Ready · take your address');
+    onStatus: st => {
+      if (st === 'armed') setPill('● Recording · swing when ready', 'armed');
+      else if (st === 'swing') setPill('Swing!', 'swing');
+      else if (st === 'saving') setPill('Analysing swing…');
+      else if (st === 'ready') setPill('I see you · settle at address');
+      else if (st === 'frame') setPill('Step into the frame');
     },
   });
   L.on = true; L.count = 0; L.sessionSwings = [];
@@ -121,51 +132,64 @@ async function startCamera() {
   $('#btnCam').textContent = 'Stop camera'; $('#btnCam').classList.remove('primary');
   setPill('Step into frame: head to feet');
   try { L.wake = await navigator.wakeLock?.request('screen'); } catch {}
-  const focus = settings.focus && FAULT_BY_ID[settings.focus];
-  speak(focus ? `Practice time. Focus only on this: ${focus.cue} Take your address when you are ready.`
-    : 'Camera ready. Make sure I can see you from head to feet, with the club. Then just hit balls. I will catch every swing.');
+  if (!L.spokeIntro) {
+    L.spokeIntro = true;
+    const focus = settings.focus && FAULT_BY_ID[settings.focus];
+    speak(focus ? `Practice time. Focus only on this: ${focus.cue} Take your address when you are ready.`
+      : 'Camera ready. Make sure I can see your whole body. Then just hit balls. I will catch every swing.');
+  }
   loop();
 }
 
 function enqueue(fn) { L.queue = L.queue.then(fn).catch(e => console.warn(e)); return L.queue; }
 
-function stopCamera() {
+function stopCamera(silent = false) {
   L.on = false;
   if (L.rec) L.rec.discard();
   L.stream?.getTracks().forEach(t => t.stop());
   L.stream = null; cam.srcObject = null;
   camCtx.clearRect(0, 0, camCanvas.width, camCanvas.height);
   try { L.wake?.release(); } catch {}
-  $('#stageEmpty').classList.remove('hidden'); $('#recDot').classList.add('hidden');
+  $('#stageEmpty').classList.remove('hidden'); $('#recDot').classList.add('hidden'); $('#trackInfo').textContent = '';
   $('#btnCam').textContent = 'Start camera'; $('#btnCam').classList.add('primary');
   setPill('Camera off');
-  if (L.sessionSwings.length >= 3) speakSessionSummary(L.sessionSwings);
+  if (!silent && L.sessionSwings.length >= 3) speakSessionSummary(L.sessionSwings);
 }
+
+$('#btnFlip').onclick = async () => {
+  settings.camera = settings.camera === 'user' ? 'environment' : 'user'; saveSettings();
+  toast(settings.camera === 'user' ? 'Front camera' : 'Back camera');
+  if (L.on) { stopCamera(true); await startCamera(); }
+};
 
 function loop() {
   if (!L.on) return;
   const now = performance.now();
   let lm = null;
   if (cam.readyState >= 2) lm = pose.detect(cam, now);
+  const t = now / 1000;
+  // tracking rate shown on screen (helps when the phone is too slow)
+  L.fpsT.push(now); while (L.fpsT.length && now - L.fpsT[0] > 1000) L.fpsT.shift();
   camCtx.clearRect(0, 0, camCanvas.width, camCanvas.height);
   if (lm) {
-    const st = L.det.state;
-    drawSkeleton(camCtx, lm, camCanvas.width, camCanvas.height, { color: st === 'wait' ? '#FFFFFF' : '#3DDC84', width: Math.max(3, camCanvas.width / 220) });
-    L.det.push(now / 1000, lm);
-    if (L.det.state !== 'wait' || st !== 'wait') L.frames.push({ t: now / 1000, lm });
-    const feet = Math.min(lm[27 * 3 + 2], lm[28 * 3 + 2]) > 0.4, head = lm[2] > 0.4;
+    const recording = L.cap.state === 'rec';
+    drawSkeleton(camCtx, lm, camCanvas.width, camCanvas.height, { color: recording ? '#3DDC84' : '#FFFFFF', width: Math.max(3, camCanvas.width / 220) });
+    const feet = Math.min(lm[27 * 3 + 2], lm[28 * 3 + 2]) > 0.25, head = lm[2] > 0.3;
     framingCheck(feet && head, feet ? 'Move back a little, I cannot see your head' : 'Step back, I need to see your feet');
   } else framingCheck(false, 'I cannot see you. Step into the frame');
+  L.cap.push(t, lm);
+  L.diag.push({ t, lm }); while (L.diag.length && t - L.diag[0].t > 60) L.diag.shift();
+  $('#trackInfo').textContent = `AI ${L.fpsT.length} fps${L.fpsT.length < 12 ? ' · slow: try Fast model' : ''}`;
   if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(loop); else requestAnimationFrame(loop);
 }
 
 function framingCheck(ok, msg) {
-  if (ok || L.det.state !== 'wait') { L.frameIssueSince = null; if ($('#statusPill').classList.contains('warn')) setPill('Ready · take your address'); return; }
+  if (ok || L.cap.state === 'rec') { L.frameIssueSince = null; return; }
   const t = performance.now();
   if (L.frameIssueSince == null) L.frameIssueSince = t;
-  if (t - L.frameIssueSince > 1500) {
+  if (t - L.frameIssueSince > 2500) {
     setPill(msg, 'warn');
-    if (t - L.frameTipSpoken > 15000) { L.frameTipSpoken = t; speak(msg + '.'); }
+    if (t - L.frameTipSpoken > 20000) { L.frameTipSpoken = t; speak(msg + '.'); }
   }
 }
 
@@ -202,6 +226,7 @@ function speakSessionSummary(swings, short = false) {
 }
 
 $('#btnCam').onclick = () => (L.on ? stopCamera() : startCamera());
+$('#btnDiag').onclick = () => exportDiagnostics();
 
 // ---------------- build + save a swing ----------------
 async function buildSwing({ blob, frames, ar, ts, source }) {
@@ -213,6 +238,7 @@ async function buildSwing({ blob, frames, ar, ts, source }) {
   const kept = frames.filter(f => f.t >= t0 && f.t <= t1);
   const seg2 = { ...seg };
   for (const [k] of POSITIONS) seg2[k] = seg[k] - first;
+  seg2.impactLow = seg.impactLow - first;
   const { view, metrics } = analyze(kept, ar, seg2, { hand: settings.hand });
   const faults = detectFaults(view, metrics);
   const score = swingScore(faults);
@@ -243,40 +269,91 @@ async function renderLastSwing(rec) {
 }
 
 // ---------------- import ----------------
+const lastScans = []; // pose data from recent imports, for troubleshooting
 $('#fileImport').onchange = async e => {
-  const file = e.target.files[0]; e.target.value = '';
-  if (!file) return;
+  const files = [...e.target.files]; e.target.value = '';
+  if (!files.length) return;
   unlockVoice();
-  if (L.on) stopCamera();
-  let cancelled = false;
+  if (L.on) stopCamera(true);
+  let p;
+  try { p = await getPose(); } catch (err) { toast('Could not load the AI model: ' + err.message, 5000); return; }
+  const results = [];
+  const state = { cancelled: false, video: null };
+  const cancel = () => { state.cancelled = true; state.video?.pause(); };
+  for (let fi = 0; fi < files.length && !state.cancelled; fi++) {
+    const label = files.length > 1 ? `Video ${fi + 1} of ${files.length}: ` : '';
+    results.push(await importOne(files[fi], p, label, state, cancel));
+  }
+  unbusy();
+  const saved = results.reduce((a, r) => a + r.saved, 0), found = results.reduce((a, r) => a + r.found, 0);
+  const missed = results.filter(r => !r.found).length;
+  $('#importReport').innerHTML = `<div class="card"><b>Import: ${saved} swing${saved === 1 ? '' : 's'} saved from ${files.length} video${files.length > 1 ? 's' : ''}</b>
+    ${results.map(r => `<div class="small muted">${esc(r.name)}: ${r.error ? 'error: ' + esc(r.error) : r.found ? `${r.saved} swing${r.saved === 1 ? '' : 's'}${r.ts > 1 ? ` (slow-mo ${r.ts}×)` : ''}` : 'no swing found'} · tracked ${r.coverage}% of frames</div>`).join('')}
+    ${missed ? `<p class="small">Missed some? Tap below and send the file to Claude, so I can tune the detector to your swings.</p><button class="btn small secondary" id="btnDiag2">Send tracking data to Claude</button>` : ''}</div>`;
+  $('#btnDiag2')?.addEventListener('click', () => exportDiagnostics());
+  toast(saved ? `Saved ${saved} swing${saved > 1 ? 's' : ''}` : 'No swings found', 3000);
+  if (saved && !missed) showTab('library');
+};
+
+async function importOne(file, p, label, state, cancel) {
+  const r = { name: file.name || 'video', saved: 0, found: 0, ts: 1, coverage: 0 };
+  const host = $('#busyVideo');
+  const ov = $('#busyOverlay'), octx = ov.getContext('2d');
   let scan;
   try {
-    const p = await getPose();
-    busy('Finding your swings…', 0, () => { cancelled = true; scan?.video?.pause(); });
-    scan = await scanVideo(file, p, pr => busy(`Finding your swings… ${Math.round(pr * 100)}%`, pr, () => { cancelled = true; scan?.video?.pause(); }));
-    if (cancelled) throw new Error('cancelled');
-    if (!scan.swings.length) { unbusy(); toast('No full swings found. Is your whole body and the club in the frame?', 5000); return; }
-    let saved = 0;
+    busy(`${label}finding swings…`, 0, cancel);
+    host.classList.remove('hidden');
+    scan = await scanVideo(file, p, {
+      host,
+      onVideo: v => { state.video = v; ov.width = v.videoWidth; ov.height = v.videoHeight; host.style.width = `min(100%, ${(42 * v.videoWidth / v.videoHeight).toFixed(1)}vh)`; },
+      onProgress: pr => busy(`${label}finding swings… ${Math.round(pr * 100)}%`, pr, cancel),
+      onFrame: lm => { octx.clearRect(0, 0, ov.width, ov.height); if (lm) drawSkeleton(octx, lm, ov.width, ov.height, { width: Math.max(3, ov.width / 200) }); },
+    });
+    r.coverage = scan.coverage; r.ts = scan.ts; r.found = scan.swings.length;
+    lastScans.push({ kind: 'import', name: r.name, ar: scan.ar, duration: scan.duration, frames: scan.frames, found: r.found });
+    while (lastScans.length > 3) lastScans.shift();
+    if (state.cancelled) return r;
     const v = scan.video, ts = scan.ts;
-    for (let i = 0; i < scan.swings.length && !cancelled; i++) {
+    for (let i = 0; i < scan.swings.length && !state.cancelled; i++) {
       const sw = scan.swings[i];
-      busy(`Cutting + analysing swing ${i + 1} of ${scan.swings.length}…`, i / scan.swings.length, () => { cancelled = true; v.pause(); });
+      busy(`${label}cutting swing ${i + 1} of ${scan.swings.length}…`, (i + 0.5) / scan.swings.length, cancel);
       const start = Math.max(0, scan.frames[sw.address].t - 0.6 * ts);
       const end = Math.min(scan.duration, scan.frames[sw.finish].t + 0.8 * ts);
-      const clip = await cutClip(v, start, end, p, { quality: settings.quality });
-      const rec = await buildSwing({ blob: clip.blob, frames: clip.frames, ar: clip.ar, ts, source: 'import' });
-      if (rec) saved++;
+      const clip = await cutClip(v, start, end, p, {
+        quality: settings.quality,
+        onFrame: lm => { octx.clearRect(0, 0, ov.width, ov.height); if (lm) drawSkeleton(octx, lm, ov.width, ov.height, { width: Math.max(3, ov.width / 200), color: '#3DDC84' }); },
+      });
+      let rec = await buildSwing({ blob: clip.blob, frames: clip.frames, ar: clip.ar, ts, source: 'import' });
+      if (!rec) { // fall back to the scan-pass tracking, shifted onto the clip timeline
+        const fr = scan.frames.filter(f => f.t >= start && f.t <= end).map(f => ({ t: +(f.t - start).toFixed(4), lm: f.lm }));
+        rec = await buildSwing({ blob: clip.blob, frames: fr, ar: clip.ar, ts, source: 'import' });
+      }
+      if (rec) r.saved++;
     }
-    unbusy();
-    toast(saved ? `Saved ${saved} swing${saved > 1 ? 's' : ''}${ts > 1 ? ' (slow-motion detected)' : ''}` : 'Could not analyse the swings in that video', 4000);
-    if (saved) showTab('library');
   } catch (err) {
-    unbusy();
-    if (err.message !== 'cancelled') toast('Import failed: ' + err.message, 5000);
+    if (!state.cancelled) r.error = err.message;
   } finally {
+    host.classList.add('hidden'); octx.clearRect(0, 0, ov.width, ov.height);
     if (scan) { scan.video.remove(); URL.revokeObjectURL(scan.url); }
   }
-};
+  return r;
+}
+
+// Troubleshooting: export raw tracking so the detector can be tuned on real swings.
+async function exportDiagnostics() {
+  const round = fr => fr.map(f => ({ t: +f.t.toFixed(3), lm: f.lm ? f.lm.map(v => Math.round(v * 1000) / 1000) : null }));
+  const data = {
+    app: 'golf-swing-coach', version: APP_VERSION, created: new Date().toISOString(), ua: navigator.userAgent,
+    settings: { hand: settings.hand, model: settings.model, fps: settings.fps, camera: settings.camera },
+    live: L.diag.length ? { ar: L.ar, frames: round(L.diag) } : null,
+    imports: lastScans.map(s => ({ ...s, frames: round(s.frames) })),
+  };
+  if (!data.live && !data.imports.length) return toast('Nothing recorded yet: use the camera or import a video first.', 4000);
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const file = new File([blob], `swing-tracking-${dayKey()}.json`, { type: 'application/json' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) navigator.share({ files: [file], title: 'Swing tracking data' }).catch(() => {});
+  else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); }
+}
 
 // ---------------- library ----------------
 let libFilter = 'all';
@@ -606,4 +683,4 @@ $('#btnClear').onclick = async () => {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => {};
 document.addEventListener('visibilitychange', () => { if (document.hidden && L.on) stopCamera(); });
-window.__gsc = { store, buildSwing, openViewer, renderLibrary, showTab }; // debugging hook
+window.__gsc = { store, buildSwing, openViewer, renderLibrary, showTab, setPose: p => { pose = p; poseModel = settings.model; } }; // test/debug hook
