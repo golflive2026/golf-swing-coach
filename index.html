@@ -38,13 +38,13 @@
     </div>
     <div class="actions">
       <button id="btnCam" class="btn primary">Start camera</button>
-      <label class="btn secondary">Import video<input type="file" accept="video/*" id="fileImport" multiple hidden></label>
+      <label class="btn secondary"><span data-t="import">Import video</span><input type="file" accept="video/*" id="fileImport" multiple hidden></label>
     </div>
     <div id="importReport"></div>
     <div id="lastSwing"></div>
-    <button class="btn small wide ghost" id="btnDiag">Missed a swing? Send tracking data to Claude</button>
+    <button class="btn small wide ghost" id="btnDiag" data-t="diag">Missed a swing? Send tracking data to Claude</button>
     <details class="card setup">
-      <summary>How to film (1–3 angles)</summary>
+      <summary data-t="howFilm">How to film (1–3 angles)</summary>
       <ol>
         <li><b>Face-on</b> (best for sway, turn, tempo, weight shift): phone straight in front of your chest, about 3 m away, at hip height.</li>
         <li><b>Down-the-line</b> (best for <b>shanks</b>, early extension, posture, distance from ball): phone behind you, on the line of your hands pointing at the target, about 3 m back.</li>
@@ -59,7 +59,7 @@
 
   <!-- LIBRARY -->
   <section id="tab-library" class="tab">
-    <div class="section-head"><h2>Swing library</h2><span id="libStats" class="muted"></span></div>
+    <div class="section-head"><h2 data-t="hLibrary">Swing library</h2><span id="libStats" class="muted"></span></div>
     <div class="filters" id="libFilters">
       <button class="chip active" data-f="all">All</button>
       <button class="chip" data-f="face-on">Face-on</button>
@@ -71,22 +71,22 @@
 
   <!-- PROGRESS -->
   <section id="tab-progress" class="tab">
-    <div class="section-head"><h2>Progress</h2><span id="progStats" class="muted"></span></div>
+    <div class="section-head"><h2 data-t="hProgress">Progress</h2><span id="progStats" class="muted"></span></div>
     <div id="progBody"></div>
   </section>
 
   <!-- COACH -->
   <section id="tab-coach" class="tab">
-    <div class="section-head"><h2>Your coach</h2></div>
+    <div class="section-head"><h2 data-t="hCoach">Your coach</h2></div>
     <div id="coachBody"></div>
   </section>
 </main>
 
 <nav class="tabbar">
-  <button data-tab="record" class="active"><span>●</span>Record</button>
-  <button data-tab="library"><span>▤</span>Library</button>
-  <button data-tab="progress"><span>📈</span>Progress</button>
-  <button data-tab="coach"><span>🎙</span>Coach</button>
+  <button data-tab="record" class="active"><span>●</span><i data-t="tRecord">Record</i></button>
+  <button data-tab="library"><span>▤</span><i data-t="tLibrary">Library</i></button>
+  <button data-tab="progress"><span>📈</span><i data-t="tProgress">Progress</i></button>
+  <button data-tab="coach"><span>🎙</span><i data-t="tCoach">Coach</i></button>
 </nav>
 
 <!-- SWING VIEWER -->
@@ -97,11 +97,21 @@
     <button class="icon-btn" id="vFav" aria-label="Save">☆</button>
   </div>
   <div class="sheet-body">
+    <div class="vstages" id="vStages">
     <div class="vstage" id="vStage">
       <video id="vVideo" playsinline muted loop></video>
       <canvas id="vOverlay"></canvas>
       <div class="pos-label" id="vPos"></div>
+      <div class="v-caption hidden" id="vCaption"></div>
     </div>
+    <div class="vstage hidden" id="vStage2">
+      <video id="vVideo2" playsinline muted></video>
+      <canvas id="vOverlay2"></canvas>
+      <div class="pos-label" id="vTag2"></div>
+      <button class="icon-btn cmp-close" id="vCmpClose" aria-label="Close compare">✕</button>
+    </div>
+    </div>
+    <div class="draw-hint hidden" id="vDrawHint"></div>
     <input type="range" id="vScrub" min="0" max="1000" value="0" class="scrub">
     <div class="vcontrols">
       <button class="btn small" id="vPrev">◀︎ frame</button>
@@ -113,19 +123,29 @@
       <button class="chip active" data-s="0.25">¼×</button><button class="chip" data-s="0.1">⅒×</button>
       <label class="chip toggle"><input type="checkbox" id="vRefs" checked> lines</label>
       <label class="chip toggle"><input type="checkbox" id="vSkel" checked> skeleton</label>
+      <button class="chip" id="vPlane">📐 Plane line</button>
+      <button class="chip" id="vLine">✏️ Line</button>
+      <button class="chip" id="vClear">🧹</button>
+      <button class="chip" id="vCompare">⧉ Compare</button>
     </div>
-    <h3>Positions</h3>
+    <div id="vCoach"></div>
     <div class="positions" id="vPositions"></div>
     <div id="vSummary"></div>
-    <h3>What to fix</h3>
+    <h3 data-t="whatFix">What to fix</h3>
     <div id="vFaults"></div>
-    <h3>Measurements</h3>
+    <h3 data-t="measure">Measurements</h3>
     <div id="vMetrics"></div>
     <div class="vfooter">
-      <button class="btn secondary" id="vShare">Send to Claude for a deep review</button>
-      <button class="btn danger" id="vDelete">Delete swing</button>
+      <button class="btn secondary" id="vShare" data-t="share">Send to Claude for a deep review</button>
+      <button class="btn danger" id="vDelete" data-t="del">Delete swing</button>
     </div>
   </div>
+</div>
+
+<!-- SWING PICKER (compare) -->
+<div class="sheet hidden" id="picker">
+  <div class="sheet-head"><button class="icon-btn" id="pClose" aria-label="Close">✕</button><div class="sheet-title" id="pTitle">Compare with…</div><span></span></div>
+  <div class="sheet-body"><div class="grid" id="pList"></div></div>
 </div>
 
 <!-- VOICE LESSON -->
@@ -142,12 +162,12 @@
       <div class="lesson-t" id="lText"></div>
     </div>
     <div class="lesson-ctrl">
-      <button class="btn" id="lBack">◀︎ Back</button>
-      <button class="btn" id="lRepeat">↻ Repeat</button>
+      <button class="btn" id="lBack" data-t="back">◀︎ Back</button>
+      <button class="btn" id="lRepeat" data-t="repeat">↻ Repeat</button>
       <button class="btn primary" id="lNext">Next ▶︎</button>
     </div>
     <button class="btn secondary wide" id="lAuto">▶︎ Talk me through all steps</button>
-    <button class="btn wide" id="lPractice">Practice now: record with this focus</button>
+    <button class="btn wide" id="lPractice" data-t="practice">Practice now: record with this focus</button>
   </div>
 </div>
 
@@ -159,6 +179,8 @@
   </div>
   <div class="sheet-body">
     <div class="form">
+      <label>Language / Език <select id="setLang"><option value="en">English</option><option value="bg">Български</option></select></label>
+      <label>My height (for measurements in cm) <input type="number" id="setHeight" min="120" max="220" step="1" inputmode="numeric"></label>
       <label>I play <select id="setHand"><option value="R">Right-handed</option><option value="L">Left-handed</option></select></label>
       <label>Voice coach <select id="setVoiceOn"><option value="1">On</option><option value="0">Off</option></select></label>
       <label>After each swing say <select id="setCue"><option value="short">Just the one fix</option><option value="detailed">Score, tempo and fix</option><option value="off">Nothing</option></select></label>
@@ -171,7 +193,8 @@
     </div>
     <div class="card">
       <div id="storageInfo" class="muted"></div>
-      <button class="btn secondary wide" id="btnExport">Export all swing data (JSON)</button>
+      <button class="btn secondary wide" id="btnExportAll">Send all my swings to Claude (tracking data)</button>
+      <button class="btn secondary wide" id="btnExport">Export swing results (small JSON)</button>
       <button class="btn danger wide" id="btnClear">Delete all swings</button>
     </div>
     <p class="muted small">Everything runs on your phone. Videos and data never leave it unless you share them. Body tracking: Google MediaPipe Pose (Apache 2.0).</p>

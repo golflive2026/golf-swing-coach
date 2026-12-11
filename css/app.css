@@ -149,3 +149,25 @@ main { padding: 12px 14px 20px; max-width: 760px; margin: 0 auto; }
 .busy-video canvas { position: absolute; inset: 0; height: 100%; }
 
 .score.na { background: #3a4a42; color: #cfe; }
+
+.v-caption { position: absolute; left: 8px; right: 8px; bottom: 10px; background: rgba(0,0,0,.78); color: #fff; padding: 10px 12px; border-radius: 12px; font-size: 16px; font-weight: 600; line-height: 1.35; }
+.coach-card { border-color: var(--accent); }
+.cc-row { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
+.cc-score { min-width: 54px; height: 54px; border-radius: 14px; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 800; }
+.cc-score.good { background: var(--good); color: #04140B; } .cc-score.warn { background: var(--warn); color: #1a1000; } .cc-score.bad { background: var(--bad); color: #fff; } .cc-score.na { background: #3a4a42; color: #cfe; }
+.cc-meta { display: grid; }
+.cc-good { display: grid; gap: 4px; margin: 6px 0; font-size: 15px; }
+.cc-fix { background: #2a1d10; border: 1px solid #5a3a1a; border-radius: 12px; padding: 10px; margin: 8px 0; }
+.cc-k { color: var(--warn); font-weight: 800; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 2px; }
+.mgroup { margin: 14px 0 4px; font-weight: 800; color: var(--accent); font-size: 13px; text-transform: uppercase; letter-spacing: .5px; }
+.mtable tr[data-k] { cursor: pointer; }
+.mexp td { color: var(--muted); font-size: 13px; padding: 2px 4px 10px 20px !important; }
+.form input[type=number] { width: 100%; font: inherit; padding: 10px; border-radius: 10px; background: var(--bg2); color: var(--text); border: 1px solid var(--line); }
+
+.vstages.cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.vstages.cmp .vstage { max-height: 52vh; }
+.cmp-close { position: absolute; right: 4px; top: 4px; background: rgba(0,0,0,.6); width: 32px; height: 32px; font-size: 16px; }
+.draw-hint { margin: 8px 0 0; background: #2b2a10; border: 1px solid #6b5f1a; color: var(--accent2); border-radius: 10px; padding: 8px 10px; font-weight: 600; font-size: 14px; }
+#vOverlay.drawing { cursor: crosshair; touch-action: none; }
+
+.tabbar button i { font-style: normal; }

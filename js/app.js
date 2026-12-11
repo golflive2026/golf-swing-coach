@@ -1,10 +1,11 @@
 import { findSwings, analyze, METRICS, metricStatus, POSITIONS } from './engine.js';
-import { detectFaults, swingScore, sessionPriority, FAULT_BY_ID, GRIP_LESSON } from './faults.js';
+import { detectFaults, swingScore, sessionPriority, FAULT_BY_ID } from './faults.js';
+import { faultText, say, swingCue, narrate, coachSummary, fmtMetric, fmtIdeal, metricName, metricWhat, POS_NAMES, FAULT_LINK } from './coachtext.js';
 import { AutoCapture } from './live.js';
 import { ClipRecorder, BITRATES, pickMime } from './recorder.js';
 import * as store from './store.js';
 import { drawSkeleton, drawRefs, FAULT_PARTS, nearestFrame } from './draw.js';
-import { speak, stopSpeaking, unlockVoice, configureVoice, voices } from './voice.js';
+import { speak, stopSpeaking, unlockVoice, configureVoice, voices, hasVoice } from './voice.js';
 import { lineChart, barList } from './charts.js';
 import { makeVideo, loaded, grabFrame, toBlob, scanVideo, cutClip } from './media.js';
 
@@ -27,10 +28,26 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '1.4';
-const DEFAULTS = { hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 1, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
+const APP_VERSION = '1.5';
+const DEFAULTS = { lang: 'en', heightCm: 178, hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 1, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
-const saveSettings = () => { localStorage.setItem('gsc-settings', JSON.stringify(settings)); configureVoice({ on: settings.voiceOn, rate: settings.rate, voiceName: settings.voiceName }); };
+const saveSettings = () => { localStorage.setItem('gsc-settings', JSON.stringify(settings)); configureVoice({ on: settings.voiceOn, rate: settings.rate, voiceName: settings.voiceName, lang: settings.lang }); };
+const LG = () => settings.lang || 'en';
+const FT = id => ({ ...(FAULT_BY_ID[id] || {}), ...faultText(id, LG()), id });
+const U = () => ({ lang: LG(), heightCm: +settings.heightCm || 178 });
+const UI = {
+  en: { tRecord: 'Record', tLibrary: 'Library', tProgress: 'Progress', tCoach: 'Coach', hLibrary: 'Swing library', hProgress: 'Progress', hCoach: 'Your coach',
+    import: 'Import video', howFilm: 'How to film (1–3 angles)', whatFix: 'What to fix', measure: 'Measurements', share: 'Send to Claude for a deep review', del: 'Delete swing',
+    diag: 'Missed a swing? Send tracking data to Claude', back: '◀︎ Back', repeat: '↻ Repeat', practice: 'Practice now: record with this focus',
+    start: 'Start camera', stop: 'Stop camera', play: 'Play', pause: 'Pause', next: 'Next ▶︎', done: 'Done ✓', auto: '▶︎ Talk me through all steps', stopV: '■ Stop' },
+  bg: { tRecord: 'Запис', tLibrary: 'Библиотека', tProgress: 'Напредък', tCoach: 'Треньор', hLibrary: 'Библиотека с замахи', hProgress: 'Напредък', hCoach: 'Вашият треньор',
+    import: 'Внеси видео', howFilm: 'Как да снимате (1–3 ъгъла)', whatFix: 'Какво да поправите', measure: 'Измервания', share: 'Изпрати на Claude за подробен анализ', del: 'Изтрий замаха',
+    diag: 'Пропуснат замах? Изпратете данните на Claude', back: '◀︎ Назад', repeat: '↻ Повтори', practice: 'Тренирай сега с тази цел',
+    start: 'Пусни камерата', stop: 'Спри камерата', play: 'Пусни', pause: 'Пауза', next: 'Напред ▶︎', done: 'Готово ✓', auto: '▶︎ Преведи ме през всички стъпки', stopV: '■ Спри' },
+};
+const ui = k => (UI[LG()] || UI.en)[k] ?? UI.en[k];
+function applyUI() { $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); document.documentElement.lang = LG(); }
+const posName = k => (POS_NAMES[LG()] || POS_NAMES.en)[k] || k;
 saveSettings();
 
 // ---------------- ui helpers ----------------
@@ -131,14 +148,13 @@ async function startCameraInner() {
   });
   L.on = true; L.count = 0; L.sessionSwings = [];
   $('#stageEmpty').classList.add('hidden'); $('#swingCounter').classList.remove('hidden'); $('#swingCounter').textContent = '0';
-  $('#btnCam').textContent = 'Stop camera'; $('#btnCam').classList.remove('primary');
+  $('#btnCam').textContent = ui('stop'); $('#btnCam').classList.remove('primary');
   setPill('Step into frame: head to feet');
   try { L.wake = await navigator.wakeLock?.request('screen'); } catch {}
   if (!L.spokeIntro) {
     L.spokeIntro = true;
     const focus = settings.focus && FAULT_BY_ID[settings.focus];
-    speak(focus ? `Practice time. Focus only on this: ${focus.cue} Take your address when you are ready.`
-      : 'Camera ready. Make sure I can see your whole body. Then just hit balls. I will catch every swing.');
+    speak(focus ? say(LG(), 'practice', FT(settings.focus).cue) : say(LG(), 'cameraReady'));
   }
   loop();
 }
@@ -153,7 +169,7 @@ function stopCamera(silent = false) {
   camCtx.clearRect(0, 0, camCanvas.width, camCanvas.height);
   try { L.wake?.release(); } catch {}
   $('#stageEmpty').classList.remove('hidden'); $('#recDot').classList.add('hidden'); $('#trackInfo').textContent = '';
-  $('#btnCam').textContent = 'Start camera'; $('#btnCam').classList.add('primary');
+  $('#btnCam').textContent = ui('start'); $('#btnCam').classList.add('primary');
   setPill('Camera off');
   if (!silent && L.sessionSwings.length >= 3) speakSessionSummary(L.sessionSwings);
 }
@@ -177,8 +193,8 @@ function loop() {
     const recording = L.cap.state === 'rec';
     drawSkeleton(camCtx, lm, camCanvas.width, camCanvas.height, { color: recording ? '#3DDC84' : '#FFFFFF', width: Math.max(3, camCanvas.width / 220) });
     const feet = Math.min(lm[27 * 3 + 2], lm[28 * 3 + 2]) > 0.25, head = lm[2] > 0.3;
-    framingCheck(feet && head, feet ? 'Move back a little, I cannot see your head' : 'Step back, I need to see your feet');
-  } else framingCheck(false, 'I cannot see you. Step into the frame');
+    framingCheck(feet && head, say(LG(), feet ? 'head' : 'feet'));
+  } else framingCheck(false, say(LG(), 'nobody'));
   L.cap.push(t, lm);
   L.diag.push({ t, lm }); while (L.diag.length && t - L.diag[0].t > 60) L.diag.shift();
   $('#trackInfo').textContent = `AI ${L.fpsT.length} fps${L.fpsT.length < 12 ? ' · slow: try Fast model' : ''}`;
@@ -191,7 +207,7 @@ function framingCheck(ok, msg) {
   if (L.frameIssueSince == null) L.frameIssueSince = t;
   if (t - L.frameIssueSince > 2500) {
     setPill(msg, 'warn');
-    if (t - L.frameTipSpoken > 20000) { L.frameTipSpoken = t; speak(msg + '.'); }
+    if (t - L.frameTipSpoken > 20000) { L.frameTipSpoken = t; speak(msg); }
   }
 }
 
@@ -203,28 +219,16 @@ async function processLiveClip(blob, frames) {
   setPill(`Swing ${L.count} saved${rec.score != null ? ' · score ' + rec.score : ' · partial'}`, 'armed');
   renderLastSwing(rec);
   if (settings.cue !== 'off') {
-    await speak(cueFor(rec, L.count));
+    await speak(swingCue(rec, L.count, { lang: LG(), level: settings.cue, focus: settings.focus }));
     if (L.sessionSwings.length % 6 === 0) speakSessionSummary(L.sessionSwings.slice(-6), true);
   }
 }
 
-function cueFor(rec, n) {
-  const tempo = rec.metrics.tempo;
-  const tempoTxt = Number.isFinite(tempo) ? `Tempo ${tempo.toFixed(1)} to 1.` : '';
-  const focus = settings.focus && rec.faults.find(f => f.id === settings.focus);
-  const top = focus || rec.faults[0];
-  if (settings.cue === 'short') {
-    if (settings.focus && !focus) return 'Yes! That is it. Same again.';
-    return top ? FAULT_BY_ID[top.id].cue : `Good swing. ${tempoTxt}`;
-  }
-  return `Swing ${n}. ${rec.score != null ? 'Score ' + rec.score + '.' : 'Partial swing.'} ${tempoTxt} ${top ? FAULT_BY_ID[top.id].title + '. ' + FAULT_BY_ID[top.id].cue : 'No big faults. Nice one.'}`;
-}
-
 function speakSessionSummary(swings, short = false) {
   const pr = sessionPriority(swings);
-  if (!pr.length) return speak(`${swings.length} swings. No pattern of faults. Great session.`);
-  const f = FAULT_BY_ID[pr[0].id];
-  speak(`${short ? 'Quick check.' : 'Session summary.'} In ${pr[0].count} of your last ${swings.length} swings: ${f.title}. ${short ? f.cue : 'Open the Coach tab and I will walk you through the fix.'}`);
+  if (!pr.length) return speak(say(LG(), 'noPattern', swings.length));
+  const f = FT(pr[0].id);
+  speak(`${say(LG(), short ? 'quickCheck' : 'sessionSummary')} ${say(LG(), 'summary', pr[0].count, swings.length, f.title, short ? f.cue : say(LG(), 'summaryEnd'))}`);
 }
 
 $('#btnCam').onclick = () => (L.on ? stopCamera() : startCamera());
@@ -263,7 +267,7 @@ async function buildSwing({ blob, frames, ar, ts, source }) {
 
 async function renderLastSwing(rec) {
   const thumb = await store.getThumb(rec.id);
-  const top = rec.faults[0] && FAULT_BY_ID[rec.faults[0].id];
+  const top = rec.faults[0] && FT(rec.faults[0].id);
   $('#lastSwing').innerHTML = `<div class="card last-swing" data-id="${rec.id}">
     ${thumb ? `<img src="${URL.createObjectURL(thumb)}" alt="">` : ''}
     <div><div><span class="score ${scoreClass(rec.score)}" style="position:static">${scoreTxt(rec.score)}</span> <b>Last swing</b> · ${viewShort(rec.view)}</div>
@@ -391,7 +395,7 @@ async function renderLibrary() {
     const d = new Date(day + 'T12:00:00');
     html += `<div class="day-head"><span>${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · ${ss.length} swings</span><span>avg ${avg}</span></div><div class="grid">`;
     for (const s of ss) {
-      const top = s.faults[0] && FAULT_BY_ID[s.faults[0].id];
+      const top = s.faults[0] && FT(s.faults[0].id);
       html += `<div class="sw-card" data-id="${s.id}"><img data-thumb="${s.id}" alt="">
         <span class="score ${scoreClass(s.score)}">${scoreTxt(s.score)}</span><span class="tag">${viewShort(s.view)}${s.partial ? ' · PART' : ''}</span>${s.fav ? '<span class="fav-star">★</span>' : ''}
         <div class="meta"><b>${top ? esc(top.title) : s.partial && s.partial.address === true ? 'Partial swing' : 'Solid swing'}</b>
@@ -429,76 +433,255 @@ async function openViewer(id) {
   draw();
 }
 
-function seekTo(t) { vv.pause(); $('#vPlay').textContent = 'Play'; vv.currentTime = Math.max(0, t); }
+function seekTo(t) { vv.pause(); v2.pause(); $('#vPlay').textContent = ui('play'); vv.currentTime = Math.max(0, t); }
 
+function drawStage(rec, video, canvas, ctx, { main = true } = {}) {
+  const t = video.currentTime;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const lw = Math.max(3, canvas.width / 200);
+  if ($('#vRefs').checked && rec.seg.address != null) drawRefs(ctx, rec.frames[rec.seg.address].lm, canvas.width, canvas.height, rec.view);
+  drawUserLines(rec, ctx, canvas.width, canvas.height);
+  const i = nearestFrame(rec.frames, t);
+  if ($('#vSkel').checked && i != null && Math.abs(rec.frames[i].t - t) < 0.15 * (rec.ts || 1)) {
+    drawSkeleton(ctx, rec.frames[i].lm, canvas.width, canvas.height, { width: lw, highlight: main && V.fault ? FAULT_PARTS[V.fault] || [] : [] });
+  }
+  let label = '';
+  for (const [k] of POSITIONS) if (rec.seg.times[k] != null && Math.abs(rec.seg.times[k] - t) < 0.05 * (rec.ts || 1)) label = posName(k);
+  return label;
+}
+// Swing Profile-style lines: shaft plane (ball -> hands at address, extended) and free lines
+function drawUserLines(rec, ctx, w, h) {
+  ctx.save(); ctx.lineWidth = Math.max(3, w / 220); ctx.lineCap = 'round';
+  if (rec.ball && rec.seg.address != null) {
+    const lm = rec.frames[rec.seg.address].lm;
+    const hx = (lm[15 * 3] + lm[16 * 3]) / 2 * w, hy = (lm[15 * 3 + 1] + lm[16 * 3 + 1]) / 2 * h;
+    const bx = rec.ball.x * w, by = rec.ball.y * h;
+    const dx = hx - bx, dy = hy - by, k = 4;
+    ctx.strokeStyle = '#FFD166';
+    ctx.beginPath(); ctx.moveTo(bx - dx * 0.2, by - dy * 0.2); ctx.lineTo(bx + dx * k, by + dy * k); ctx.stroke();
+    ctx.fillStyle = '#FFD166'; ctx.beginPath(); ctx.arc(bx, by, ctx.lineWidth * 1.6, 0, 7); ctx.fill();
+  }
+  ctx.strokeStyle = '#FF6BD6';
+  for (const L of rec.lines || []) { ctx.beginPath(); ctx.moveTo(L[0] * w, L[1] * h); ctx.lineTo(L[2] * w, L[3] * h); ctx.stroke(); }
+  if (D.pending) { ctx.fillStyle = '#FF6BD6'; ctx.beginPath(); ctx.arc(D.pending.x * w, D.pending.y * h, ctx.lineWidth * 1.6, 0, 7); ctx.fill(); }
+  ctx.restore();
+}
 function drawViewer() {
   const rec = V.rec; if (!rec) return;
   const t = vv.currentTime;
   const end = rec.frames[rec.frames.length - 1].t;
-  if (!vv.paused && t > end + 0.2) vv.currentTime = rec.start || 0;
+  if (!vv.paused && t > end + 0.2 && !W.on) { vv.currentTime = rec.start || 0; if (C.rec) v2.currentTime = C.rec.start || 0; }
   const dur = Math.max(0.01, end + 0.2 - (rec.start || 0));
   $('#vScrub').value = Math.round(((t - (rec.start || 0)) / dur) * 1000);
-  vctx.clearRect(0, 0, vc.width, vc.height);
-  const lw = Math.max(3, vc.width / 200);
-  if ($('#vRefs').checked && rec.seg.address != null) drawRefs(vctx, rec.frames[rec.seg.address].lm, vc.width, vc.height, rec.view);
-  const i = nearestFrame(rec.frames, t);
-  if ($('#vSkel').checked && i != null && Math.abs(rec.frames[i].t - t) < 0.15 * (rec.ts || 1)) {
-    drawSkeleton(vctx, rec.frames[i].lm, vc.width, vc.height, { width: lw, highlight: V.fault ? FAULT_PARTS[V.fault] || [] : [] });
-  }
-  // position label
-  let label = '';
-  for (const [k, name] of POSITIONS) if (rec.seg.times[k] != null && Math.abs(rec.seg.times[k] - t) < 0.05 * (rec.ts || 1)) label = name;
+  const label = drawStage(rec, vv, vc, vctx);
   $('#vPos').textContent = label; $('#vPos').style.display = label ? '' : 'none';
+  if (C.rec) {
+    const e2 = C.rec.frames[C.rec.frames.length - 1].t;
+    if (!v2.paused && v2.currentTime > e2 + 0.2) v2.currentTime = C.rec.start || 0;
+    const l2 = drawStage(C.rec, v2, vc2, vctx2, { main: false });
+    $('#vTag2').textContent = l2 || C.label;
+  }
 }
 
+// ---- drawing tools ----
+const D = { mode: null, pending: null };
+function setDrawMode(mode) {
+  D.mode = mode; D.pending = null;
+  vc.classList.toggle('drawing', !!mode);
+  const bg = LG() === 'bg';
+  const hint = mode === 'ball' ? (bg ? 'Натиснете топката на кадъра (при стойката).' : 'Tap the ball on the picture (at address).')
+    : mode === 'line' ? (bg ? 'Натиснете две точки, за да начертаете линия.' : 'Tap two points to draw a line.') : '';
+  $('#vDrawHint').textContent = hint; $('#vDrawHint').classList.toggle('hidden', !mode);
+  if (mode === 'ball' && V.rec.seg.address != null) seekTo(V.rec.seg.times.address);
+}
+vc.addEventListener('pointerdown', async e => {
+  if (!D.mode || !V.rec) return;
+  e.preventDefault();
+  const r = vc.getBoundingClientRect();
+  const p = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+  if (D.mode === 'ball') { V.rec.ball = p; setDrawMode(null); }
+  else if (!D.pending) { D.pending = p; return; }
+  else { (V.rec.lines ||= []).push([D.pending.x, D.pending.y, p.x, p.y]); setDrawMode(null); }
+  await store.updateSwing(V.rec);
+});
+$('#vPlane').onclick = () => setDrawMode(D.mode === 'ball' ? null : 'ball');
+$('#vLine').onclick = () => setDrawMode(D.mode === 'line' ? null : 'line');
+$('#vClear').onclick = async () => { V.rec.ball = null; V.rec.lines = []; setDrawMode(null); await store.updateSwing(V.rec); };
+
+// ---- compare two swings side by side, synced by position ----
+const v2 = $('#vVideo2'), vc2 = $('#vOverlay2'), vctx2 = vc2.getContext('2d');
+const C = { rec: null, url: null, label: '' };
+$('#vCompare').onclick = async () => {
+  const all = (await store.listSwings()).filter(s => s.id !== V.rec.id);
+  all.sort((a, b) => (b.view === V.rec.view) - (a.view === V.rec.view) || b.createdAt - a.createdAt);
+  $('#pTitle').textContent = LG() === 'bg' ? 'Сравни с…' : 'Compare with…';
+  $('#pList').innerHTML = all.length ? all.map(s => `<div class="sw-card" data-id="${s.id}"><img data-thumb="${s.id}" alt=""><span class="score ${scoreClass(s.score)}">${scoreTxt(s.score)}</span><span class="tag">${viewShort(s.view)}${s.fav ? ' ★' : ''}</span>
+    <div class="meta"><b>${new Date(s.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</b><span class="muted">${s.faults[0] ? esc(FT(s.faults[0].id).title) : ''}</span></div></div>`).join('')
+    : `<p class="muted">${LG() === 'bg' ? 'Няма други замахи.' : 'No other swings yet.'}</p>`;
+  $('#picker').classList.remove('hidden');
+  for (const img of $$('#pList img[data-thumb]')) thumbUrl(img.dataset.thumb).then(u => { if (u) img.src = u; });
+  $$('#pList .sw-card').forEach(c => c.onclick = () => { $('#picker').classList.add('hidden'); openCompare(c.dataset.id); });
+};
+$('#pClose').onclick = () => $('#picker').classList.add('hidden');
+async function openCompare(id) {
+  const rec = await store.getSwing(id), blob = await store.getVideo(id);
+  if (!rec || !blob) return;
+  if (C.url) URL.revokeObjectURL(C.url);
+  C.rec = rec; C.url = URL.createObjectURL(blob);
+  C.label = new Date(rec.createdAt).toLocaleDateString([], { day: 'numeric', month: 'short' });
+  v2.src = C.url; await loaded(v2);
+  $('#vStage2').style.aspectRatio = `${v2.videoWidth} / ${v2.videoHeight}`;
+  vc2.width = v2.videoWidth; vc2.height = v2.videoHeight;
+  $('#vStage2').classList.remove('hidden'); $('#vStages').classList.add('cmp');
+  const key = POSITIONS.map(p => p[0]).find(k => rec.seg.times[k] != null && V.rec.seg.times[k] != null) || 'impact';
+  seekTo(V.rec.seg.times[key]); v2.currentTime = rec.seg.times[key] ?? rec.start ?? 0;
+}
+function closeCompare() {
+  C.rec = null; v2.pause(); v2.removeAttribute('src'); v2.load(); if (C.url) URL.revokeObjectURL(C.url); C.url = null;
+  $('#vStage2').classList.add('hidden'); $('#vStages').classList.remove('cmp');
+}
+$('#vCmpClose').onclick = closeCompare;
+
+const GROUPS = [
+  ['address', ['stanceWidth', 'spineAddress', 'kneeFlex', 'handsReach']],
+  ['top', ['backswingLength', 'headSwayTop', 'hipSwayTop', 'shoulderTurn', 'hipTurn', 'xFactor', 'pauseTop', 'trailKneeTop', 'headHeightTop']],
+  ['impact', ['hipsTowardBall', 'postureLoss', 'handsOutImpact', 'headTowardBall', 'hipShiftImpact', 'headImpact', 'headHeightImpact', 'spineImpact']],
+  ['finish', ['finishBalance']],
+  ['rhythm', ['tempo', 'backswingTime', 'downswingTime']],
+];
+
 function renderViewerInfo() {
-  const rec = V.rec;
-  $('#vPositions').innerHTML = POSITIONS.map(([k, n], i) => rec.seg.times[k] != null ? `<button class="chip" data-k="${k}">${i + 1}. ${n}</button>` : `<button class="chip" disabled style="opacity:.35">${i + 1}. ${n}</button>`).join('');
+  const rec = V.rec, m = rec.metrics, u = U();
+  $('#vPositions').innerHTML = POSITIONS.map(([k], i) => rec.seg.times[k] != null ? `<button class="chip" data-k="${k}">${i + 1}. ${esc(posName(k))}</button>` : `<button class="chip" disabled style="opacity:.35">${i + 1}. ${esc(posName(k))}</button>`).join('');
   $$('#vPositions .chip[data-k]').forEach(c => c.onclick = () => {
     seekTo(rec.seg.times[c.dataset.k]);
+    if (C.rec && C.rec.seg.times[c.dataset.k] != null) { v2.pause(); v2.currentTime = C.rec.seg.times[c.dataset.k]; }
     $$('#vPositions .chip').forEach(x => x.classList.toggle('active', x === c));
   });
-  const m = rec.metrics;
-  $('#vSummary').innerHTML = `<div class="summary-row">
-    <div class="stat"><b style="color:var(--${scoreClass(rec.score) === 'na' ? 'muted' : scoreClass(rec.score)})">${scoreTxt(rec.score)}</b><span>${rec.score == null ? 'partial: no score' : 'score'}</span></div>
-    <div class="stat"><b>${m.tempo?.toFixed(1) ?? '–'}<small>:1</small></b><span>tempo (ideal 3:1)</span></div>
-    <div class="stat"><b>${m.backswingTime?.toFixed(2) ?? '–'}s</b><span>backswing</span></div></div>
-    ${rec.partial || (rec.skipped && rec.skipped.length) ? `<div class="card alert small"><b>${rec.partial ? 'Partial swing' : 'Some checks skipped'}</b>${rec.partial ? `: ${[rec.partial.address === 'approx' ? 'filming started at the takeaway (first frame used as address)' : rec.partial.address ? 'the address / start of the backswing was not filmed' : '', rec.partial.finish ? 'the finish was not filmed' : ''].filter(Boolean).join(', ')}.` : ''}
-      ${rec.skipped && rec.skipped.length ? `<div class="muted">Not checked: ${rec.skipped.map(esc).join('; ')}.</div>` : ''}
-      <div class="muted">Tip: start filming before you settle at address and keep it running through the finish, with your whole body in view.</div></div>` : ''}`;
-  if (!rec.faults.length) $('#vFaults').innerHTML = rec.partial && rec.partial.address === true
-    ? `<div class="card">No faults in the part of the swing that was filmed. Film from address to check setup and the shank causes.</div>`
-    : `<div class="card">No major faults in this swing. 👏 Keep this feel.</div>`;
+  // coach card: good news, the one fix, the swing thought
+  const cs = coachSummary(rec, u);
+  const bg = LG() === 'bg';
+  $('#vCoach').innerHTML = `<div class="card coach-card">
+    <div class="cc-row"><span class="cc-score ${scoreClass(rec.score)}">${scoreTxt(rec.score)}</span>
+      <div class="cc-meta"><b>${rec.score == null ? (bg ? 'Частичен замах' : 'Partial swing') : (bg ? 'Оценка на замаха' : 'Swing score')}</b>
+      <span class="muted small">${bg ? 'Ритъм' : 'Rhythm'} ${m.tempo != null ? fmtMetric('tempo', m.tempo, u) : '–'} · ${bg ? 'добре е около 3:1' : 'good is about 3:1'}</span></div></div>
+    ${cs.good.length ? `<div class="cc-good">${cs.good.map(g => `<div>✅ ${esc(g)}</div>`).join('')}</div>` : ''}
+    ${cs.fix ? `<div class="cc-fix"><div class="cc-k">${bg ? 'Поправете първо' : 'Fix this first'}</div><b>${esc(cs.fix.title)}</b><div class="small">${esc(cs.fix.line)}</div>
+      <div class="fault-cue">“${esc(cs.fix.cue)}”</div></div>` : `<div class="cc-good">👏 ${esc(say(LG(), rec.partial && rec.partial.address === true ? 'walkPartial' : 'walkGood'))}</div>`}
+    <button class="btn primary wide" id="vWalk">🎙 ${bg ? 'Обясни ми замаха с глас' : 'Coach me through this swing'}</button>
+    ${cs.fix ? `<button class="btn secondary wide" id="vLesson">${bg ? 'Урок: как да го поправя' : 'Lesson: how to fix it'}</button>` : ''}
+  </div>`;
+  $('#vWalk').onclick = () => (W.on ? stopWalk() : coachWalk());
+  $('#vLesson')?.addEventListener('click', () => openLesson(cs.fix.id));
+  // partial / skipped
+  $('#vSummary').innerHTML = rec.partial || (rec.skipped && rec.skipped.length) ? `<div class="card alert small"><b>${rec.partial ? (bg ? 'Частичен замах' : 'Partial swing') : (bg ? 'Някои проверки са пропуснати' : 'Some checks skipped')}</b>${rec.partial ? `: ${[rec.partial.address === 'approx' ? (bg ? 'снимането започна при началото на замаха' : 'filming started at the takeaway (first frame used as address)') : rec.partial.address ? (bg ? 'стойката не е заснета' : 'the address / start of the backswing was not filmed') : '', rec.partial.finish ? (bg ? 'финалът не е заснет' : 'the finish was not filmed') : ''].filter(Boolean).join(', ')}.` : ''}
+      ${rec.skipped && rec.skipped.length ? `<div class="muted">${bg ? 'Не е проверено' : 'Not checked'}: ${rec.skipped.map(esc).join('; ')}.</div>` : ''}
+      <div class="muted">${bg ? 'Съвет: пуснете записа преди стойката и го оставете до финала, с цялото тяло в кадър.' : 'Tip: start filming before you settle at address and keep it running through the finish, with your whole body in view.'}</div></div>` : '';
+  // all faults
+  if (!rec.faults.length) $('#vFaults').innerHTML = `<div class="card muted">${bg ? 'Няма грешки в заснетата част.' : 'No faults in the part that was filmed.'}</div>`;
   else $('#vFaults').innerHTML = rec.faults.map((f, i) => {
-    const F = FAULT_BY_ID[f.id];
+    const F = FT(f.id);
     const cls = f.severity > 0.6 ? 'sev-high' : f.severity < 0.25 ? 'sev-low' : '';
     return `<div class="fault ${cls}" data-id="${f.id}">
-      <div class="fault-title"><span>${i === 0 ? '① ' : ''}${esc(F.title)}</span>${F.shank ? '<span class="badge-shank">SHANK RISK</span>' : ''}</div>
+      <div class="fault-title"><span>${i === 0 ? '① ' : ''}${esc(F.title)}</span>${F.shank ? `<span class="badge-shank">${bg ? 'РИСК ОТ ШАНК' : 'SHANK RISK'}</span>` : ''}</div>
       <div class="fault-cue">“${esc(F.cue)}”</div>
       <div class="why">${esc(F.why)}</div>
-      <div class="fault-actions"><button class="btn small" data-act="show">Show me</button><button class="btn small primary" data-act="coach">🎙 Coach me</button></div></div>`;
+      <div class="fault-actions"><button class="btn small" data-act="show">${bg ? 'Покажи' : 'Show me'}</button><button class="btn small primary" data-act="coach">🎙 ${bg ? 'Урок' : 'Lesson'}</button></div></div>`;
   }).join('');
   $$('#vFaults .fault').forEach(el => {
     el.querySelector('[data-act=show]').onclick = () => {
       V.fault = el.dataset.id; seekTo(rec.seg.times[FAULT_PHASE[el.dataset.id]] ?? rec.seg.times.impact);
       $('#vStage').scrollIntoView({ behavior: 'smooth' });
-      speak(FAULT_BY_ID[el.dataset.id].why, { interrupt: true });
+      speak(FT(el.dataset.id).why, { interrupt: true, force: true });
     };
-    el.querySelector('[data-act=coach]').onclick = () => openLesson(FAULT_BY_ID[el.dataset.id]);
+    el.querySelector('[data-act=coach]').onclick = () => openLesson(el.dataset.id);
   });
-  const keys = Object.keys(m).filter(k => METRICS[k]);
-  $('#vMetrics').innerHTML = `<table class="mtable">${keys.map(k => {
-    const M = METRICS[k], st = metricStatus(k, m[k]);
-    return `<tr><td><span class="dot ${st}"></span>${esc(M.label)}</td><td class="v">${m[k].toFixed(M.dp)}${M.unit === '°' || M.unit === 's' || M.unit === ':1' ? M.unit : ''}</td>
-      <td class="i">ideal ${M.ideal[0]}–${M.ideal[1]}${M.unit === '°' || M.unit === 's' ? M.unit : ''}</td></tr>`;
-  }).join('')}</table>
-  <p class="muted small">${rec.view === 'face-on' ? 'Face-on view: sway, turn, weight shift and tempo. Film down-the-line too to check shank causes (early extension, hands moving out).' : 'Down-the-line view: posture, distance from the ball and the shank chain. Film face-on too to check sway and turn.'} Turn values are estimated from a single camera.</p>`;
+  // measurements grouped by position, in real units; tap a row for the plain explanation
+  const faultKeys = new Set(rec.faults.flatMap(f => (FAULT_LINK[f.id] || [0, []])[1]));
+  let html = '';
+  for (const [g, keys] of GROUPS) {
+    const ks = keys.filter(k => Number.isFinite(m[k]));
+    if (!ks.length) continue;
+    html += `<div class="mgroup">${esc(posName(g))}</div><table class="mtable">` + ks.map(k => {
+      const ms = metricStatus(k, m[k]), st = faultKeys.has(k) && ms !== 'good' ? 'bad' : ms;
+      return `<tr data-k="${k}"><td><span class="dot ${st}"></span>${esc(metricName(k, LG()))}</td><td class="v">${esc(fmtMetric(k, m[k], u))}</td><td class="i">${esc(fmtIdeal(k, u))}</td></tr>
+        <tr class="mexp hidden" data-exp="${k}"><td colspan="3">${esc(metricWhat(k, LG()))}</td></tr>`;
+    }).join('') + '</table>';
+  }
+  $('#vMetrics').innerHTML = html + `<p class="muted small">${bg ? 'Натиснете ред за обяснение. Сантиметрите са изчислени от ръста ви' : 'Tap a row for a plain explanation. Centimetres are worked out from your height'} (${u.heightCm} cm). ${rec.view === 'face-on' ? (bg ? 'Снимайте и отзад (по линията), за да проверя причините за шанк.' : 'Film down-the-line too, to check the shank causes.') : (bg ? 'Снимайте и отпред, за да проверя плъзгането и завъртането.' : 'Film face-on too, to check sway and turn.')}</p>`;
+  $$('#vMetrics tr[data-k]').forEach(tr => tr.onclick = () => {
+    const ex = $(`#vMetrics tr[data-exp="${tr.dataset.k}"]`); ex.classList.toggle('hidden');
+    if (!ex.classList.contains('hidden')) speak(`${metricName(tr.dataset.k, LG())}. ${fmtMetric(tr.dataset.k, m[tr.dataset.k], { ...u, speech: true })}. ${metricWhat(tr.dataset.k, LG())}`, { interrupt: true, force: true });
+  });
 }
 
-$('#vClose').onclick = () => { cancelAnimationFrame(V.raf); vv.pause(); vv.removeAttribute('src'); vv.load(); if (V.url) URL.revokeObjectURL(V.url); V.rec = null; $('#viewer').classList.add('hidden'); stopSpeaking(); };
-$('#vPlay').onclick = () => { if (vv.paused) { vv.playbackRate = V.speed; vv.play(); $('#vPlay').textContent = 'Pause'; } else { vv.pause(); $('#vPlay').textContent = 'Play'; } };
-$('#vPrev').onclick = () => seekTo(vv.currentTime - 1 / 30);
-$('#vNext').onclick = () => seekTo(vv.currentTime + 1 / 30);
+// ---- voice walkthrough: stop at each position, show + say what happens there ----
+const W = { on: false, token: 0 };
+function caption(text) { const c = $('#vCaption'); c.textContent = text || ''; c.classList.toggle('hidden', !text); }
+function playTo(t) {
+  return new Promise(res => {
+    if (vv.currentTime >= t - 0.02) { seekTo(t); return res(); }
+    const rate = Math.max(0.1, Math.min(1, (t - vv.currentTime) / 2.5)); // each move takes ~2.5 s, in slow motion
+    const from = vv.currentTime;
+    let done = false;
+    const finish = () => { if (done) return; done = true; vv.pause(); res(); };
+    vv.playbackRate = rate; vv.play().catch(finish);
+    const tick = () => {
+      if (done) return;
+      if (!W.on || vv.currentTime >= t - 0.02 || vv.ended) return finish();
+      if (vv.paused && vv.currentTime > from + 0.01) return finish(); // stopped by something else
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    setTimeout(finish, (t - from) / rate * 1000 + 1500);
+  });
+}
+// speak a line and keep it on screen long enough to read, even if the voice is off or fails
+async function sayLine(text) {
+  const t0 = performance.now();
+  await speak(text, { force: true });
+  const minMs = text.split(/\s+/).length * 300 + 600;
+  const left = minMs - (performance.now() - t0);
+  if (left > 0) await new Promise(r => setTimeout(r, left));
+}
+async function coachWalk() {
+  const rec = V.rec; if (!rec) return;
+  unlockVoice(); stopSpeaking();
+  const my = ++W.token; W.on = true;
+  $('#vWalk').textContent = LG() === 'bg' ? '■ Спри' : '■ Stop';
+  $('#vStage').scrollIntoView({ behavior: 'smooth' });
+  const steps = narrate(rec, U());
+  const alive = () => W.on && W.token === my && V.rec === rec;
+  seekTo(rec.start || 0);
+  caption(say(LG(), 'walkIntro'));
+  await sayLine(say(LG(), rec.partial && rec.partial.address === true ? 'walkPartial' : 'walkIntro'));
+  for (const st of steps) {
+    if (!alive()) break;
+    const t = st.pos === 'rhythm' ? null : rec.seg.times[st.pos];
+    if (t != null) { V.fault = null; await playTo(t); if (!alive()) break; seekTo(t); }
+    for (const line of st.lines) {
+      if (!alive()) break;
+      caption(`${posName(st.pos)}: ${line}`);
+      await sayLine(line);
+    }
+  }
+  if (alive()) {
+    const cs = coachSummary(rec, U());
+    const end = cs.fix ? say(LG(), 'walkFix', cs.fix.title, cs.fix.cue) : say(LG(), 'walkGood');
+    caption(end);
+    await sayLine(end);
+  }
+  if (W.token === my) stopWalk();
+}
+function stopWalk() { W.on = false; W.token++; stopSpeaking(); caption(''); try { vv.pause(); vv.playbackRate = V.speed; } catch {} if ($('#vWalk')) $('#vWalk').textContent = `🎙 ${LG() === 'bg' ? 'Обясни ми замаха с глас' : 'Coach me through this swing'}`; }
+
+$('#vClose').onclick = () => { stopWalk(); closeCompare(); setDrawMode(null); cancelAnimationFrame(V.raf); vv.pause(); vv.removeAttribute('src'); vv.load(); if (V.url) URL.revokeObjectURL(V.url); V.rec = null; $('#viewer').classList.add('hidden'); stopSpeaking(); };
+$('#vPlay').onclick = () => {
+  if (vv.paused) { vv.playbackRate = V.speed; vv.play(); if (C.rec) { v2.playbackRate = V.speed; v2.play().catch(() => {}); } $('#vPlay').textContent = ui('pause'); }
+  else { vv.pause(); v2.pause(); $('#vPlay').textContent = ui('play'); }
+};
+$('#vPrev').onclick = () => { seekTo(vv.currentTime - 1 / 30); if (C.rec) v2.currentTime = Math.max(0, v2.currentTime - 1 / 30); };
+$('#vNext').onclick = () => { seekTo(vv.currentTime + 1 / 30); if (C.rec) v2.currentTime += 1 / 30; };
 $('#vScrub').oninput = e => {
   const rec = V.rec; if (!rec) return;
   const end = rec.frames[rec.frames.length - 1].t + 0.2;
@@ -547,43 +730,44 @@ async function shareSwing(rec) {
 function swingReport(rec) {
   const lines = [`Golf swing analysis (${rec.view}, ${rec.hand === 'R' ? 'right' : 'left'}-handed, 20 handicap, problems: shanks, feel locked, rushing). Please act as my expert coach: review these positions (address, top, impact, finish, dashed lines = address reference) and the measurements, find the root cause and give me a step-by-step fix plan.`, '', rec.score != null ? `Score ${rec.score}/100` : 'Partial swing (start not filmed)'];
   for (const [k, v] of Object.entries(rec.metrics)) if (METRICS[k]) lines.push(`- ${METRICS[k].label}: ${v.toFixed(METRICS[k].dp)} ${METRICS[k].unit} (ideal ${METRICS[k].ideal.join('–')})`);
-  lines.push('', 'Detected faults: ' + (rec.faults.map(f => `${FAULT_BY_ID[f.id].title} (severity ${f.severity})`).join('; ') || 'none'));
+  lines.push('', 'Detected faults: ' + (rec.faults.map(f => `${faultText(f.id, 'en').title} (severity ${f.severity})`).join('; ') || 'none'));
   if (rec.skipped && rec.skipped.length) lines.push('Not measured (not in the video): ' + rec.skipped.join('; '));
   return lines.join('\n');
 }
 
 // ---------------- voice lesson ----------------
 const LS = { items: [], i: 0, auto: false, fault: null };
-function openLesson(F) {
+function openLesson(id) {
   stopSpeaking();
+  const F = FT(id);
   LS.fault = F; LS.i = 0; LS.auto = false;
   LS.items = [
-    { h: 'What is happening', t: F.why },
-    ...F.steps.map((s, i) => ({ h: `Step ${i + 1} of ${F.steps.length}`, t: s })),
-    { h: 'Drill', t: F.drill },
-    ...(F.cue ? [{ h: 'Your one swing thought', t: `Hit five balls thinking only this: ${F.cue}` }] : []),
+    { h: say(LG(), 'whatHappens'), t: F.why },
+    ...(F.steps || []).map((x, i) => ({ h: say(LG(), 'stepLabel', i + 1, F.steps.length), t: x })),
+    { h: say(LG(), 'drill'), t: F.drill },
+    ...(F.cue ? [{ h: say(LG(), 'thought'), t: say(LG(), 'hitFive', F.cue) }] : []),
   ];
   $('#lTitle').textContent = F.title;
-  $('#lPractice').style.display = FAULT_BY_ID[F.id] ? '' : 'none';
+  $('#lPractice').style.display = FAULT_BY_ID[id] ? '' : 'none';
   $('#lesson').classList.remove('hidden');
   renderLesson(true);
 }
-function renderLesson(say) {
+function renderLesson(doSay) {
   const it = LS.items[LS.i];
   $('#lProg').innerHTML = LS.items.map((_, i) => `<i class="${i <= LS.i ? 'on' : ''}"></i>`).join('');
   $('#lHead').textContent = it.h; $('#lText').textContent = it.t;
-  $('#lNext').textContent = LS.i === LS.items.length - 1 ? 'Done ✓' : 'Next ▶︎';
-  if (say) speak((LS.i === 0 ? `Let's fix this: ${LS.fault.title}. ` : '') + it.t, { interrupt: true, force: true }).then(() => {
+  $('#lNext').textContent = LS.i === LS.items.length - 1 ? ui('done') : ui('next');
+  if (doSay) speak((LS.i === 0 ? say(LG(), 'lessonIntro', LS.fault.title) + ' ' : '') + it.t, { interrupt: true, force: true }).then(() => {
     if (LS.auto && LS.i < LS.items.length - 1 && !$('#lesson').classList.contains('hidden')) setTimeout(() => { if (LS.auto) { LS.i++; renderLesson(true); } }, 900);
-    else LS.auto = false, $('#lAuto').textContent = '▶︎ Talk me through all steps';
+    else LS.auto = false, $('#lAuto').textContent = ui('auto');
   });
 }
 $('#lNext').onclick = () => { LS.auto = false; if (LS.i < LS.items.length - 1) { LS.i++; renderLesson(true); } else $('#lClose').onclick(); };
 $('#lBack').onclick = () => { LS.auto = false; if (LS.i > 0) { LS.i--; renderLesson(true); } };
 $('#lRepeat').onclick = () => { LS.auto = false; renderLesson(true); };
 $('#lAuto').onclick = () => {
-  if (LS.auto) { LS.auto = false; stopSpeaking(); $('#lAuto').textContent = '▶︎ Talk me through all steps'; return; }
-  LS.auto = true; $('#lAuto').textContent = '■ Stop'; renderLesson(true);
+  if (LS.auto) { LS.auto = false; stopSpeaking(); $('#lAuto').textContent = ui('auto'); return; }
+  LS.auto = true; $('#lAuto').textContent = ui('stopV'); renderLesson(true);
 };
 $('#lClose').onclick = () => { LS.auto = false; stopSpeaking(); $('#lesson').classList.add('hidden'); };
 $('#lPractice').onclick = () => {
@@ -594,7 +778,22 @@ $('#lPractice').onclick = () => {
 };
 
 // ---------------- coach tab ----------------
+const CT = {
+  en: { focus: 'Current practice focus', fixed: (a, b) => `Fixed in ${a} of your last ${b} focus swings`, noFocus: 'No focus swings recorded yet', clear: 'Clear focus',
+    welcome: 'Welcome', firstTitle: "Let's see your swing first", firstText: 'Record 5–10 swings from <b>face-on</b> and 5–10 from <b>down-the-line</b>. Then I pick the one thing that helps you most, and I talk you through the fix, step by step.', start: 'Start recording',
+    good: 'Looking good', noRec: n => `No repeating faults in your last ${n} swings`, keep: 'Keep recording. Try the other camera angle to check more things.',
+    prio: 'Your #1 priority', seen: (a, b) => `Seen in ${a} of your last ${b} swings`, shank: 'SHANK CAUSE', talk: '🎙 Talk me through the fix', next: 'Next on the list', of: (a, b) => `${a} of ${b} swings`, lesson: '🎙 Lesson',
+    dtlT: 'To find the shank cause, I need the down-the-line view.', dtlP: 'A shank happens when the neck of the club gets closer to the ball. The causes are: you stand too close or too far, your hips move toward the ball, or your hands move out. I see these best from behind. Put the phone behind your hands, pointing at the target, and record a few swings.',
+    always: 'Always useful', grip: 'Grip check', gripT: 'The camera cannot see your fingers well. So we check the grip together.', gripB: '🎙 Grip lesson', play: '▶ Play your last swing with voice' },
+  bg: { focus: 'Текуща цел на тренировката', fixed: (a, b) => `Поправено в ${a} от последните ${b} замаха`, noFocus: 'Още няма записани замахи с тази цел', clear: 'Изчисти целта',
+    welcome: 'Добре дошли', firstTitle: 'Първо да видим замаха ви', firstText: 'Запишете 5–10 замаха <b>отпред</b> и 5–10 <b>отзад (по линията)</b>. После ще избера едно нещо, което ще ви помогне най-много, и ще ви преведа през поправката стъпка по стъпка.', start: 'Започни запис',
+    good: 'Изглежда добре', noRec: n => `Няма повтарящи се грешки в последните ${n} замаха`, keep: 'Продължете да записвате. Опитайте и другия ъгъл на камерата.',
+    prio: 'Приоритет №1', seen: (a, b) => `Видяно в ${a} от последните ${b} замаха`, shank: 'ПРИЧИНА ЗА ШАНК', talk: '🎙 Преведи ме през поправката', next: 'Следващо в списъка', of: (a, b) => `${a} от ${b} замаха`, lesson: '🎙 Урок',
+    dtlT: 'За да намеря причината за шанка, ми трябва изглед отзад (по линията).', dtlP: 'Шанк се получава, когато шийката на стика се приближи до топката. Причините са: стоите твърде близо или твърде далече, тазът тръгва към топката, или ръцете излизат навън. Виждам ги най-добре отзад. Сложете телефона зад ръцете си, насочен към целта, и запишете няколко замаха.',
+    always: 'Винаги полезно', grip: 'Проверка на хвата', gripT: 'Камерата не вижда добре пръстите. Затова ще проверим хвата заедно.', gripB: '🎙 Урок за хвата', play: '▶ Пусни последния замах с глас' },
+};
 async function renderCoach() {
+  const c = CT[LG()] || CT.en;
   const all = await store.listSwings();
   const recentDay = all[0]?.day;
   let pool = all.filter(s => s.day === recentDay);
@@ -602,41 +801,42 @@ async function renderCoach() {
   const pr = sessionPriority(pool);
   let html = '';
   if (settings.focus && FAULT_BY_ID[settings.focus]) {
-    const F = FAULT_BY_ID[settings.focus];
+    const F = FT(settings.focus);
     const withFocus = all.filter(s => s.focus === settings.focus).slice(0, 10);
     const fixed = withFocus.filter(s => !s.faults.some(f => f.id === settings.focus)).length;
-    html += `<div class="card"><div class="kicker muted small">CURRENT PRACTICE FOCUS</div><b>${esc(F.title)}</b>
-      <div class="muted small">${withFocus.length ? `Fixed in ${fixed} of your last ${withFocus.length} focus swings` : 'No focus swings recorded yet'}</div>
-      <button class="btn small" id="clearFocus" style="margin-top:8px">Clear focus</button></div>`;
+    html += `<div class="card"><div class="kicker muted small">${c.focus}</div><b>${esc(F.title)}</b>
+      <div class="muted small">${withFocus.length ? c.fixed(fixed, withFocus.length) : c.noFocus}</div>
+      <button class="btn small" id="clearFocus" style="margin-top:8px">${c.clear}</button></div>`;
   }
   if (!all.length) {
-    html += `<div class="card priority"><div class="kicker">Welcome</div><h3>Let's see your swing first</h3>
-      <p>Record 5–10 swings from <b>face-on</b> and 5–10 from <b>down-the-line</b>. Then I'll pick the one thing that will help you most, and talk you through the fix step by step.</p>
-      <button class="btn primary" id="goRecord">Start recording</button></div>`;
+    html += `<div class="card priority"><div class="kicker">${c.welcome}</div><h3>${c.firstTitle}</h3><p>${c.firstText}</p>
+      <button class="btn primary" id="goRecord">${c.start}</button></div>`;
   } else if (!pr.length) {
-    html += `<div class="card priority"><div class="kicker">Looking good</div><h3>No recurring faults in your last ${pool.length} swings</h3><p>Keep recording. Try the other camera angle to check more things.</p></div>`;
+    html += `<div class="card priority"><div class="kicker">${c.good}</div><h3>${esc(c.noRec(pool.length))}</h3><p>${c.keep}</p></div>`;
   } else {
-    const F = FAULT_BY_ID[pr[0].id];
-    html += `<div class="card priority"><div class="kicker">Your #1 priority</div><h3>${esc(F.title)}</h3>
-      <p class="muted">Seen in ${pr[0].count} of your last ${pool.length} swings${F.shank ? ' · <span class="badge-shank">SHANK CAUSE</span>' : ''}</p>
+    const F = FT(pr[0].id);
+    html += `<div class="card priority"><div class="kicker">${c.prio}</div><h3>${esc(F.title)}</h3>
+      <p class="muted">${esc(c.seen(pr[0].count, pool.length))}${F.shank ? ` · <span class="badge-shank">${c.shank}</span>` : ''}</p>
       <p>${esc(F.why)}</p><p class="fault-cue">“${esc(F.cue)}”</p>
-      <button class="btn primary wide" data-lesson="${F.id}">🎙 Talk me through the fix</button></div>`;
+      <button class="btn primary wide" data-lesson="${F.id}">${c.talk}</button></div>`;
     if (pr.length > 1) {
-      html += `<h3>Next on the list</h3>` + pr.slice(1, 5).map(p => {
-        const G = FAULT_BY_ID[p.id];
-        return `<div class="fault"><div class="fault-title"><span>${esc(G.title)}</span>${G.shank ? '<span class="badge-shank">SHANK</span>' : ''}</div>
-        <div class="muted small">${p.count} of ${pool.length} swings</div><div class="fault-actions"><button class="btn small" data-lesson="${G.id}">🎙 Lesson</button></div></div>`;
+      html += `<h3>${c.next}</h3>` + pr.slice(1, 5).map(p => {
+        const G = FT(p.id);
+        return `<div class="fault"><div class="fault-title"><span>${esc(G.title)}</span>${G.shank ? `<span class="badge-shank">${c.shank}</span>` : ''}</div>
+        <div class="muted small">${esc(c.of(p.count, pool.length))}</div><div class="fault-actions"><button class="btn small" data-lesson="${G.id}">${c.lesson}</button></div></div>`;
       }).join('');
     }
   }
+  if (all.length) html += `<button class="btn secondary wide" id="playLast">${c.play}</button>`;
   const dtl = all.filter(s => s.view === 'down-the-line').length;
-  if (all.length && dtl < 3) html += `<div class="card alert"><b>Shank detective needs the down-the-line angle.</b><p class="small">Shanks come from the hosel getting closer to the ball: standing too close or too far, hips moving toward the ball (early extension), or hands moving out. These show best from behind. Record a few swings with the phone behind your hands, pointing at the target.</p></div>`;
-  html += `<h3>Always useful</h3>
-    <div class="fault"><div class="fault-title">Grip check</div><div class="muted small">The camera can't read your fingers, so let's check it together.</div>
-    <div class="fault-actions"><button class="btn small" data-lesson="grip">🎙 Grip lesson</button></div></div>`;
+  if (all.length && dtl < 3) html += `<div class="card alert"><b>${c.dtlT}</b><p class="small">${c.dtlP}</p></div>`;
+  html += `<h3>${c.always}</h3>
+    <div class="fault"><div class="fault-title">${c.grip}</div><div class="muted small">${c.gripT}</div>
+    <div class="fault-actions"><button class="btn small" data-lesson="grip">${c.gripB}</button></div></div>`;
   $('#coachBody').innerHTML = html;
-  $$('#coachBody [data-lesson]').forEach(b => b.onclick = () => openLesson(b.dataset.lesson === 'grip' ? GRIP_LESSON : FAULT_BY_ID[b.dataset.lesson]));
+  $$('#coachBody [data-lesson]').forEach(b => b.onclick = () => openLesson(b.dataset.lesson));
   $('#goRecord')?.addEventListener('click', () => showTab('record'));
+  $('#playLast')?.addEventListener('click', async () => { await openViewer(all[0].id); coachWalk(); });
   $('#clearFocus')?.addEventListener('click', () => { settings.focus = ''; saveSettings(); renderCoach(); });
 }
 
@@ -654,7 +854,7 @@ async function renderProgress() {
   const recent = all.slice(-20);
   const freq = {};
   recent.forEach(s => s.faults.forEach(f => { freq[f.id] = (freq[f.id] || 0) + 1; }));
-  const bars = Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 7).map(([id, n]) => ({ label: FAULT_BY_ID[id].title, value: n, text: `${n}/${recent.length}` }));
+  const bars = Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 7).map(([id, n]) => ({ label: FT(id).title, value: n, text: `${n}/${recent.length}` }));
   $('#progBody').innerHTML = `
     <div class="summary-row">
       <div class="stat"><b>${byDay.length ? Math.round(byDay[byDay.length - 1].avg) : "–"}</b><span>last session avg</span></div>
@@ -669,6 +869,7 @@ async function renderProgress() {
 
 // ---------------- settings ----------------
 function openSettings() {
+  $('#setLang').value = LG(); $('#setHeight').value = settings.heightCm;
   $('#setHand').value = settings.hand; $('#setVoiceOn').value = settings.voiceOn ? '1' : '0'; $('#setCue').value = settings.cue;
   $('#setRate').value = settings.rate; $('#setCamera').value = settings.camera; $('#setFps').value = String(settings.fps);
   $('#setQuality').value = settings.quality; $('#setModel').value = settings.model;
@@ -680,9 +881,29 @@ function openSettings() {
 $('#btnSettings').onclick = openSettings;
 $('#sClose').onclick = () => $('#settings').classList.add('hidden');
 const bind = (sel, key, conv = x => x) => $(sel).onchange = e => { settings[key] = conv(e.target.value); saveSettings(); };
+bind('#setLang', 'lang'); bind('#setHeight', 'heightCm', v => Math.max(120, Math.min(220, +v || 178)));
+$('#setLang').addEventListener('change', () => {
+  unlockVoice(); openSettings(); applyUI();
+  if (LG() === 'bg' && !hasVoice('bg')) toast(say('bg', 'noVoice'), 7000);
+  speak(say(LG(), 'voiceTest'), { interrupt: true, force: true });
+});
 bind('#setHand', 'hand'); bind('#setVoiceOn', 'voiceOn', v => v === '1'); bind('#setCue', 'cue'); bind('#setVoice', 'voiceName');
 bind('#setRate', 'rate', Number); bind('#setCamera', 'camera'); bind('#setFps', 'fps', Number); bind('#setQuality', 'quality'); bind('#setModel', 'model');
-$('#setVoice').addEventListener('change', () => { unlockVoice(); speak('This is how I sound.', { interrupt: true }); });
+$('#setVoice').addEventListener('change', () => { unlockVoice(); speak(say(LG(), 'voiceTest'), { interrupt: true, force: true }); });
+$('#btnExportAll').onclick = async () => {
+  const all = await store.listSwings();
+  if (!all.length) return toast('No swings yet');
+  busy('Preparing your swings for Claude…');
+  const r3 = v => Math.round(v * 1000) / 1000;
+  const data = { app: 'golf-swing-coach', version: APP_VERSION, created: new Date().toISOString(), ua: navigator.userAgent,
+    golfer: { hand: settings.hand, heightCm: settings.heightCm, lang: LG() }, pose: pose ? { ...pose.stats } : null,
+    swings: all.map(({ frames, ...r }) => ({ ...r, frames: frames.map(f => ({ t: r3(f.t), lm: f.lm.map(r3) })) })) };
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const file = new File([blob], `all-swings-${dayKey()}.json`, { type: 'application/json' });
+  unbusy();
+  if (navigator.canShare && navigator.canShare({ files: [file] })) navigator.share({ files: [file], title: 'My swings' }).catch(() => {});
+  else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); }
+};
 $('#btnExport').onclick = async () => {
   const all = await store.listSwings();
   const data = all.map(({ frames, ...r }) => r);
@@ -697,6 +918,7 @@ $('#btnClear').onclick = async () => {
 };
 
 // ---------------- boot ----------------
+applyUI();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => {};
 document.addEventListener('visibilitychange', () => { if (document.hidden && L.on) stopCamera(); });
