@@ -41,7 +41,7 @@ export class AutoCapture {
     if (torso > 0.02) this.T = this.T == null ? torso : this.T * 0.9 + torso * 0.1;
     const T = this.T || 0.2;
     const h = (hp.y - hands.y) / T;
-    this.hist.push({ t, x: hands.x, y: hands.y, h });
+    this.hist.push({ t, x: hands.x, y: hands.y, h, lm });
     while (this.hist.length && t - this.hist[0].t > 0.45) this.hist.shift();
     const bodyVis = (P(11).v + P(12).v + P(23).v + P(24).v) / 4 > 0.3;
 
@@ -49,7 +49,8 @@ export class AutoCapture {
       if (t < this.cooldownUntil) return this.state;
       if (!bodyVis) { this._status('frame'); return this.state; }
       if (h < 0.5 && this._still(T)) {
-        this.state = 'rec'; this.armT = t; this.frames = []; this.lastCheck = t; this.addrH = h;
+        // keep the last ~0.45 s before recording starts: it holds the address if you swing right away
+        this.state = 'rec'; this.armT = t; this.frames = this.hist.map(p => ({ t: p.t, lm: p.lm })); this.lastCheck = t; this.addrH = h;
         this._status('armed');
         this.onArm && this.onArm(t);
       } else this._status('ready');
@@ -78,7 +79,8 @@ export class AutoCapture {
     const sw = findSwings(this.frames, this.ar, { ts: 1 });
     if (!sw.length) return false;
     const s = sw[0];
-    if (!force && t - this.frames[s.finish].t < 0.8) return false;
+    // wait for the finish (unless the golfer left the frame: then keep what we have)
+    if (!force && (s.finish == null || s.partial.finish || t - this.frames[s.finish].t < 0.8)) return false;
     const frames = this.frames;
     this.state = 'idle'; this.frames = []; this.hist = []; this.cooldownUntil = t + 0.5;
     this._status('saving');

@@ -14,7 +14,9 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const fmtBytes = b => b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.round(b / 1e3) + ' KB';
-const scoreClass = s => s >= 80 ? 'good' : s >= 60 ? 'warn' : 'bad';
+const scoreClass = s => s == null ? 'na' : s >= 80 ? 'good' : s >= 60 ? 'warn' : 'bad';
+const scoreTxt = s => s == null ? '–' : s;
+const avgScore = ss => { const v = ss.map(s => s.score).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
 const viewShort = v => v === 'face-on' ? 'FACE-ON' : 'DTL';
 // which position best shows each fault
 const FAULT_PHASE = {
@@ -25,7 +27,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '1.3';
+const APP_VERSION = '1.4';
 const DEFAULTS = { hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 1, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
 const saveSettings = () => { localStorage.setItem('gsc-settings', JSON.stringify(settings)); configureVoice({ on: settings.voiceOn, rate: settings.rate, voiceName: settings.voiceName }); };
@@ -198,7 +200,7 @@ async function processLiveClip(blob, frames) {
   if (!rec) { setPill('Not a full swing · not saved'); return; }
   L.count++; L.sessionSwings.push(rec);
   $('#swingCounter').textContent = L.count;
-  setPill(`Swing ${L.count} saved · score ${rec.score}`, 'armed');
+  setPill(`Swing ${L.count} saved${rec.score != null ? ' · score ' + rec.score : ' · partial'}`, 'armed');
   renderLastSwing(rec);
   if (settings.cue !== 'off') {
     await speak(cueFor(rec, L.count));
@@ -215,7 +217,7 @@ function cueFor(rec, n) {
     if (settings.focus && !focus) return 'Yes! That is it. Same again.';
     return top ? FAULT_BY_ID[top.id].cue : `Good swing. ${tempoTxt}`;
   }
-  return `Swing ${n}. Score ${rec.score}. ${tempoTxt} ${top ? FAULT_BY_ID[top.id].title + '. ' + FAULT_BY_ID[top.id].cue : 'No big faults. Nice one.'}`;
+  return `Swing ${n}. ${rec.score != null ? 'Score ' + rec.score + '.' : 'Partial swing.'} ${tempoTxt} ${top ? FAULT_BY_ID[top.id].title + '. ' + FAULT_BY_ID[top.id].cue : 'No big faults. Nice one.'}`;
 }
 
 function speakSessionSummary(swings, short = false) {
@@ -233,15 +235,16 @@ async function buildSwing({ blob, frames, ar, ts, source }) {
   const swings = findSwings(frames, ar, { ts });
   if (!swings.length) return null;
   const seg = swings[0];
-  const t0 = frames[seg.address].t - 0.6 * ts, t1 = frames[seg.finish].t + 0.7 * ts;
+  const iStart = seg.address ?? seg.firstFrame ?? seg.top, iEnd = seg.finish ?? seg.lastFrame ?? seg.impactLow;
+  const t0 = frames[iStart].t - 0.6 * ts, t1 = frames[iEnd].t + 0.7 * ts;
   const first = frames.findIndex(f => f.t >= t0);
   const kept = frames.filter(f => f.t >= t0 && f.t <= t1);
   const seg2 = { ...seg };
-  for (const [k] of POSITIONS) seg2[k] = seg[k] - first;
-  seg2.impactLow = seg.impactLow - first;
-  const { view, metrics } = analyze(kept, ar, seg2, { hand: settings.hand });
+  for (const k of [...POSITIONS.map(p => p[0]), 'impactLow', 'firstFrame', 'lastFrame']) if (seg[k] != null) seg2[k] = seg[k] - first;
+  const { view, metrics, partial, skipped } = analyze(kept, ar, seg2, { hand: settings.hand });
   const faults = detectFaults(view, metrics);
-  const score = swingScore(faults);
+  // no overall score when the start of the swing is missing (too many checks can't be made)
+  const score = partial.address === true ? null : swingScore(faults);
   let thumb = null;
   try {
     const url = URL.createObjectURL(blob); const v = makeVideo(url);
@@ -251,6 +254,7 @@ async function buildSwing({ blob, frames, ar, ts, source }) {
   const rec = {
     id: uid(), createdAt: Date.now(), day: dayKey(), source, ar, ts, hand: settings.hand, view,
     frames: kept, seg: seg2, metrics, faults, score, mime: blob.type, size: blob.size, start: Math.max(0, t0), fav: false,
+    partial: (partial.address || partial.finish) ? partial : null, skipped,
     focus: settings.focus || '',
   };
   await store.saveSwing(rec, blob, thumb);
@@ -262,7 +266,7 @@ async function renderLastSwing(rec) {
   const top = rec.faults[0] && FAULT_BY_ID[rec.faults[0].id];
   $('#lastSwing').innerHTML = `<div class="card last-swing" data-id="${rec.id}">
     ${thumb ? `<img src="${URL.createObjectURL(thumb)}" alt="">` : ''}
-    <div><div><span class="score ${scoreClass(rec.score)}" style="position:static">${rec.score}</span> <b>Last swing</b> · ${viewShort(rec.view)}</div>
+    <div><div><span class="score ${scoreClass(rec.score)}" style="position:static">${scoreTxt(rec.score)}</span> <b>Last swing</b> · ${viewShort(rec.view)}</div>
     <div class="muted small">Tempo ${rec.metrics.tempo?.toFixed(1) ?? '–'}:1 · ${top ? esc(top.title) : 'no big faults'}</div>
     <div class="small" style="color:var(--accent)">Tap to review in slow motion ›</div></div></div>`;
   $('#lastSwing .card').onclick = () => openViewer(rec.id);
@@ -321,8 +325,8 @@ async function importOne(file, p, label, state, cancel) {
     for (let i = 0; i < scan.swings.length && !state.cancelled; i++) {
       const sw = scan.swings[i];
       busy(`${label}cutting swing ${i + 1} of ${scan.swings.length}…`, (i + 0.5) / scan.swings.length, cancel);
-      const start = Math.max(0, scan.frames[sw.address].t - 0.6 * ts);
-      const end = Math.min(scan.duration, scan.frames[sw.finish].t + 0.8 * ts);
+      const start = Math.max(0, scan.frames[sw.address ?? sw.firstFrame ?? sw.top].t - 0.6 * ts);
+      const end = Math.min(scan.duration, scan.frames[sw.finish ?? sw.lastFrame ?? sw.impactLow].t + 0.8 * ts);
       const clip = await cutClip(v, start, end, {
         quality: settings.quality,
         onFrame: mt => {
@@ -383,14 +387,14 @@ async function renderLibrary() {
   for (const s of list) (days[s.day] ||= []).push(s);
   let html = '';
   for (const [day, ss] of Object.entries(days)) {
-    const avg = Math.round(ss.reduce((a, s) => a + s.score, 0) / ss.length);
+    const av = avgScore(ss), avg = av == null ? '–' : Math.round(av);
     const d = new Date(day + 'T12:00:00');
     html += `<div class="day-head"><span>${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · ${ss.length} swings</span><span>avg ${avg}</span></div><div class="grid">`;
     for (const s of ss) {
       const top = s.faults[0] && FAULT_BY_ID[s.faults[0].id];
       html += `<div class="sw-card" data-id="${s.id}"><img data-thumb="${s.id}" alt="">
-        <span class="score ${scoreClass(s.score)}">${s.score}</span><span class="tag">${viewShort(s.view)}</span>${s.fav ? '<span class="fav-star">★</span>' : ''}
-        <div class="meta"><b>${top ? esc(top.title) : 'Solid swing'}</b>
+        <span class="score ${scoreClass(s.score)}">${scoreTxt(s.score)}</span><span class="tag">${viewShort(s.view)}${s.partial ? ' · PART' : ''}</span>${s.fav ? '<span class="fav-star">★</span>' : ''}
+        <div class="meta"><b>${top ? esc(top.title) : s.partial && s.partial.address === true ? 'Partial swing' : 'Solid swing'}</b>
         <span class="muted">${new Date(s.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · tempo ${s.metrics.tempo?.toFixed(1) ?? '–'}:1</span></div></div>`;
     }
     html += '</div>';
@@ -436,30 +440,35 @@ function drawViewer() {
   $('#vScrub').value = Math.round(((t - (rec.start || 0)) / dur) * 1000);
   vctx.clearRect(0, 0, vc.width, vc.height);
   const lw = Math.max(3, vc.width / 200);
-  if ($('#vRefs').checked) drawRefs(vctx, rec.frames[rec.seg.address].lm, vc.width, vc.height, rec.view);
+  if ($('#vRefs').checked && rec.seg.address != null) drawRefs(vctx, rec.frames[rec.seg.address].lm, vc.width, vc.height, rec.view);
   const i = nearestFrame(rec.frames, t);
   if ($('#vSkel').checked && i != null && Math.abs(rec.frames[i].t - t) < 0.15 * (rec.ts || 1)) {
     drawSkeleton(vctx, rec.frames[i].lm, vc.width, vc.height, { width: lw, highlight: V.fault ? FAULT_PARTS[V.fault] || [] : [] });
   }
   // position label
   let label = '';
-  for (const [k, name] of POSITIONS) if (Math.abs(rec.seg.times[k] - t) < 0.05 * (rec.ts || 1)) label = name;
+  for (const [k, name] of POSITIONS) if (rec.seg.times[k] != null && Math.abs(rec.seg.times[k] - t) < 0.05 * (rec.ts || 1)) label = name;
   $('#vPos').textContent = label; $('#vPos').style.display = label ? '' : 'none';
 }
 
 function renderViewerInfo() {
   const rec = V.rec;
-  $('#vPositions').innerHTML = POSITIONS.map(([k, n], i) => `<button class="chip" data-k="${k}">${i + 1}. ${n}</button>`).join('');
-  $$('#vPositions .chip').forEach(c => c.onclick = () => {
+  $('#vPositions').innerHTML = POSITIONS.map(([k, n], i) => rec.seg.times[k] != null ? `<button class="chip" data-k="${k}">${i + 1}. ${n}</button>` : `<button class="chip" disabled style="opacity:.35">${i + 1}. ${n}</button>`).join('');
+  $$('#vPositions .chip[data-k]').forEach(c => c.onclick = () => {
     seekTo(rec.seg.times[c.dataset.k]);
     $$('#vPositions .chip').forEach(x => x.classList.toggle('active', x === c));
   });
   const m = rec.metrics;
   $('#vSummary').innerHTML = `<div class="summary-row">
-    <div class="stat"><b class="${scoreClass(rec.score)}" style="color:var(--${scoreClass(rec.score)})">${rec.score}</b><span>score</span></div>
+    <div class="stat"><b style="color:var(--${scoreClass(rec.score) === 'na' ? 'muted' : scoreClass(rec.score)})">${scoreTxt(rec.score)}</b><span>${rec.score == null ? 'partial: no score' : 'score'}</span></div>
     <div class="stat"><b>${m.tempo?.toFixed(1) ?? '–'}<small>:1</small></b><span>tempo (ideal 3:1)</span></div>
-    <div class="stat"><b>${m.backswingTime?.toFixed(2) ?? '–'}s</b><span>backswing</span></div></div>`;
-  if (!rec.faults.length) $('#vFaults').innerHTML = `<div class="card">No major faults in this swing. 👏 Keep this feel.</div>`;
+    <div class="stat"><b>${m.backswingTime?.toFixed(2) ?? '–'}s</b><span>backswing</span></div></div>
+    ${rec.partial || (rec.skipped && rec.skipped.length) ? `<div class="card alert small"><b>${rec.partial ? 'Partial swing' : 'Some checks skipped'}</b>${rec.partial ? `: ${[rec.partial.address === 'approx' ? 'filming started at the takeaway (first frame used as address)' : rec.partial.address ? 'the address / start of the backswing was not filmed' : '', rec.partial.finish ? 'the finish was not filmed' : ''].filter(Boolean).join(', ')}.` : ''}
+      ${rec.skipped && rec.skipped.length ? `<div class="muted">Not checked: ${rec.skipped.map(esc).join('; ')}.</div>` : ''}
+      <div class="muted">Tip: start filming before you settle at address and keep it running through the finish, with your whole body in view.</div></div>` : ''}`;
+  if (!rec.faults.length) $('#vFaults').innerHTML = rec.partial && rec.partial.address === true
+    ? `<div class="card">No faults in the part of the swing that was filmed. Film from address to check setup and the shank causes.</div>`
+    : `<div class="card">No major faults in this swing. 👏 Keep this feel.</div>`;
   else $('#vFaults').innerHTML = rec.faults.map((f, i) => {
     const F = FAULT_BY_ID[f.id];
     const cls = f.severity > 0.6 ? 'sev-high' : f.severity < 0.25 ? 'sev-low' : '';
@@ -471,7 +480,7 @@ function renderViewerInfo() {
   }).join('');
   $$('#vFaults .fault').forEach(el => {
     el.querySelector('[data-act=show]').onclick = () => {
-      V.fault = el.dataset.id; seekTo(rec.seg.times[FAULT_PHASE[el.dataset.id] || 'impact']);
+      V.fault = el.dataset.id; seekTo(rec.seg.times[FAULT_PHASE[el.dataset.id]] ?? rec.seg.times.impact);
       $('#vStage').scrollIntoView({ behavior: 'smooth' });
       speak(FAULT_BY_ID[el.dataset.id].why, { interrupt: true });
     };
@@ -512,12 +521,12 @@ async function shareSwing(rec) {
   try {
     const blob = await store.getVideo(rec.id);
     const url = URL.createObjectURL(blob); const v = makeVideo(url); await loaded(v);
-    const keys = ['address', 'top', 'impact', 'finish'];
+    const keys = ['address', 'halfBack', 'top', 'impact', 'finish'].filter(k => rec.seg[k] != null).slice(0, 4);
     const tiles = [];
     for (const k of keys) {
       const c = await grabFrame(v, rec.seg.times[k], 480);
       const ctx = c.getContext('2d');
-      drawRefs(ctx, rec.frames[rec.seg.address].lm, c.width, c.height, rec.view);
+      if (rec.seg.address != null) drawRefs(ctx, rec.frames[rec.seg.address].lm, c.width, c.height, rec.view);
       drawSkeleton(ctx, rec.frames[rec.seg[k]].lm, c.width, c.height, { width: 3 });
       ctx.fillStyle = 'rgba(0,0,0,.7)'; ctx.fillRect(0, 0, c.width, 34);
       ctx.fillStyle = '#fff'; ctx.font = 'bold 20px sans-serif'; ctx.fillText(POSITIONS.find(p => p[0] === k)[1], 10, 24);
@@ -525,7 +534,7 @@ async function shareSwing(rec) {
     }
     v.remove(); URL.revokeObjectURL(url);
     const tw = tiles[0].width, th = tiles[0].height;
-    const out = document.createElement('canvas'); out.width = tw * 2; out.height = th * 2;
+    const out = document.createElement('canvas'); out.width = tw * Math.min(2, tiles.length); out.height = th * Math.ceil(tiles.length / 2);
     const o = out.getContext('2d'); tiles.forEach((c, i) => o.drawImage(c, (i % 2) * tw, Math.floor(i / 2) * th));
     const png = await toBlob(out, 'image/jpeg', 0.85);
     const text = swingReport(rec);
@@ -536,9 +545,10 @@ async function shareSwing(rec) {
   } catch (e) { unbusy(); if (e.name !== 'AbortError') toast('Share failed: ' + e.message); }
 }
 function swingReport(rec) {
-  const lines = [`Golf swing analysis (${rec.view}, ${rec.hand === 'R' ? 'right' : 'left'}-handed, 20 handicap, problems: shanks, feel locked, rushing). Please act as my expert coach: review these positions (address, top, impact, finish, dashed lines = address reference) and the measurements, find the root cause and give me a step-by-step fix plan.`, '', `Score ${rec.score}/100`];
+  const lines = [`Golf swing analysis (${rec.view}, ${rec.hand === 'R' ? 'right' : 'left'}-handed, 20 handicap, problems: shanks, feel locked, rushing). Please act as my expert coach: review these positions (address, top, impact, finish, dashed lines = address reference) and the measurements, find the root cause and give me a step-by-step fix plan.`, '', rec.score != null ? `Score ${rec.score}/100` : 'Partial swing (start not filmed)'];
   for (const [k, v] of Object.entries(rec.metrics)) if (METRICS[k]) lines.push(`- ${METRICS[k].label}: ${v.toFixed(METRICS[k].dp)} ${METRICS[k].unit} (ideal ${METRICS[k].ideal.join('–')})`);
   lines.push('', 'Detected faults: ' + (rec.faults.map(f => `${FAULT_BY_ID[f.id].title} (severity ${f.severity})`).join('; ') || 'none'));
+  if (rec.skipped && rec.skipped.length) lines.push('Not measured (not in the video): ' + rec.skipped.join('; '));
   return lines.join('\n');
 }
 
@@ -638,7 +648,7 @@ async function renderProgress() {
   $('#progStats').textContent = `${all.length} swings · ${days.length} sessions`;
   const series = (k, view) => all.filter(s => !view || s.view === view).map(s => ({ y: s.metrics[k] }));
   const ch = (k, view, title) => lineChart({ title: title || METRICS[k].label, values: series(k, view), ideal: METRICS[k].ideal, unit: METRICS[k].unit === '°' || METRICS[k].unit === 's' || METRICS[k].unit === ':1' ? METRICS[k].unit : '', dp: METRICS[k].dp });
-  const byDay = days.map(d => { const ss = all.filter(s => s.day === d); return { d, avg: ss.reduce((a, s) => a + s.score, 0) / ss.length }; });
+  const byDay = days.map(d => ({ d, avg: avgScore(all.filter(s => s.day === d)) })).filter(x => x.avg != null);
   const lastTwo = byDay.slice(-2);
   const delta = lastTwo.length === 2 ? lastTwo[1].avg - lastTwo[0].avg : 0;
   const recent = all.slice(-20);
@@ -647,10 +657,10 @@ async function renderProgress() {
   const bars = Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 7).map(([id, n]) => ({ label: FAULT_BY_ID[id].title, value: n, text: `${n}/${recent.length}` }));
   $('#progBody').innerHTML = `
     <div class="summary-row">
-      <div class="stat"><b>${Math.round(byDay[byDay.length - 1].avg)}</b><span>last session avg</span></div>
+      <div class="stat"><b>${byDay.length ? Math.round(byDay[byDay.length - 1].avg) : "–"}</b><span>last session avg</span></div>
       <div class="stat"><b style="color:var(--${delta >= 0 ? 'good' : 'bad'})">${byDay.length < 2 ? '–' : (delta >= 0 ? '+' : '') + delta.toFixed(0)}</b><span>vs session before</span></div>
       <div class="stat"><b>${all.length}</b><span>swings</span></div></div>
-    ${lineChart({ title: 'Swing score', values: all.map(s => ({ y: s.score })), ideal: [80, 100], dp: 0 })}
+    ${lineChart({ title: 'Swing score', values: all.filter(s => s.score != null).map(s => ({ y: s.score })), ideal: [80, 100], dp: 0 })}
     ${ch('tempo')}${ch('backswingTime')}${ch('backswingLength')}
     <h3>Face-on</h3>${ch('hipSwayTop', 'face-on')}${ch('headSwayTop', 'face-on')}${ch('shoulderTurn', 'face-on')}${ch('hipShiftImpact', 'face-on')}
     <h3>Down-the-line (shank checks)</h3>${ch('hipsTowardBall', 'down-the-line')}${ch('handsOutImpact', 'down-the-line')}${ch('postureLoss', 'down-the-line')}${ch('handsReach', 'down-the-line')}
