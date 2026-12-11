@@ -28,11 +28,27 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '1.6';
+const APP_VERSION = '1.7';
 const DEFAULTS = { lang: 'en', heightCm: 178, hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 0.95, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
-const saveSettings = () => { localStorage.setItem('gsc-settings', JSON.stringify(settings)); configureVoice({ on: settings.voiceOn, rate: settings.rate, voiceName: settings.voiceName, lang: settings.lang }); };
+const saveSettings = () => { localStorage.setItem('gsc-settings', JSON.stringify(settings)); if (typeof saveProfiles === 'function' && profiles) saveProfiles(); configureVoice({ on: settings.voiceOn, rate: settings.rate, voiceName: settings.voiceName, lang: settings.lang }); };
 const LG = () => settings.lang || 'en';
+
+// ---------------- golfer profiles ----------------
+// Each golfer has own swings (rec.profileId) and own hand / height / practice focus.
+const PERSONAL = ['hand', 'heightCm', 'focus'];
+let profiles = JSON.parse(localStorage.getItem('gsc-profiles') || 'null');
+if (!profiles || !profiles.length) profiles = [{ id: 'p0', name: settings.lang === 'bg' ? 'Аз' : 'Me', hand: settings.hand, heightCm: settings.heightCm, focus: settings.focus || '' }];
+let activeId = localStorage.getItem('gsc-active') || profiles[0].id;
+if (!profiles.some(p => p.id === activeId)) activeId = profiles[0].id;
+const me = () => profiles.find(p => p.id === activeId);
+for (const k of PERSONAL) if (me()[k] !== undefined) settings[k] = me()[k];
+function saveProfiles() {
+  const p = me(); for (const k of PERSONAL) p[k] = settings[k];
+  localStorage.setItem('gsc-profiles', JSON.stringify(profiles)); localStorage.setItem('gsc-active', activeId);
+}
+const mine = s => (s.profileId || 'p0') === activeId;
+async function mySwings() { return (await store.listSwings()).filter(mine); }
 const FT = id => ({ ...(FAULT_BY_ID[id] || {}), ...faultText(id, LG()), id });
 const U = () => ({ lang: LG(), heightCm: +settings.heightCm || 178 });
 const UI = {
@@ -256,7 +272,7 @@ async function buildSwing({ blob, frames, ar, ts, source }) {
     v.remove(); URL.revokeObjectURL(url);
   } catch (e) { console.warn('thumb', e); }
   const rec = {
-    id: uid(), createdAt: Date.now(), day: dayKey(), source, ar, ts, hand: settings.hand, view,
+    id: uid(), createdAt: Date.now(), day: dayKey(), source, ar, ts, hand: settings.hand, view, profileId: activeId,
     frames: kept, seg: seg2, metrics, faults, score, mime: blob.type, size: blob.size, start: Math.max(0, t0), fav: false,
     partial: (partial.address || partial.finish) ? partial : null, skipped,
     focus: settings.focus || '',
@@ -381,7 +397,7 @@ async function thumbUrl(id) {
   thumbUrls.set(id, u); return u;
 }
 async function renderLibrary() {
-  const all = await store.listSwings();
+  const all = await mySwings();
   const list = all.filter(s => libFilter === 'all' || (libFilter === 'fav' ? s.fav : s.view === libFilter));
   const size = all.reduce((a, s) => a + (s.size || 0), 0);
   $('#libStats').textContent = `${all.length} swings · ${fmtBytes(size)}`;
@@ -514,7 +530,7 @@ $('#vClear').onclick = async () => { V.rec.ball = null; V.rec.lines = []; setDra
 const v2 = $('#vVideo2'), vc2 = $('#vOverlay2'), vctx2 = vc2.getContext('2d');
 const C = { rec: null, url: null, label: '' };
 $('#vCompare').onclick = async () => {
-  const all = (await store.listSwings()).filter(s => s.id !== V.rec.id);
+  const all = (await mySwings()).filter(s => s.id !== V.rec.id);
   all.sort((a, b) => (b.view === V.rec.view) - (a.view === V.rec.view) || b.createdAt - a.createdAt);
   $('#pTitle').textContent = LG() === 'bg' ? 'Сравни с…' : 'Compare with…';
   $('#pList').innerHTML = all.length ? all.map(s => `<div class="sw-card" data-id="${s.id}"><img data-thumb="${s.id}" alt=""><span class="score ${scoreClass(s.score)}">${scoreTxt(s.score)}</span><span class="tag">${viewShort(s.view)}${s.fav ? ' ★' : ''}</span>
@@ -837,7 +853,7 @@ const CT = {
 };
 async function renderCoach() {
   const c = CT[LG()] || CT.en;
-  const all = await store.listSwings();
+  const all = await mySwings();
   const recentDay = all[0]?.day;
   let pool = all.filter(s => s.day === recentDay);
   if (pool.length < 5) pool = all.slice(0, 20);
@@ -887,7 +903,7 @@ async function renderCoach() {
 
 // ---------------- progress tab ----------------
 async function renderProgress() {
-  const all = (await store.listSwings()).slice(0, 60).reverse();
+  const all = (await mySwings()).slice(0, 60).reverse();
   if (all.length < 2) { $('#progBody').innerHTML = '<div class="card muted">Record a few swings to see your trends.</div>'; $('#progStats').textContent = ''; return; }
   const days = [...new Set(all.map(s => s.day))];
   $('#progStats').textContent = `${all.length} swings · ${days.length} sessions`;
@@ -963,18 +979,18 @@ function shareFileWithTap(file, blob, onSent) {
 // Sends only swings that were not sent before (each swing keeps a sentAt date). all=true sends everything.
 async function sendToClaude(all = false) {
   const bg = LG() === 'bg';
-  const every = await store.listSwings();
+  const every = await mySwings();
   if (!every.length) return toast(bg ? 'Още няма замахи' : 'No swings yet');
   const list = all ? every : every.filter(s => !s.sentAt);
   if (!list.length) return toast(bg ? 'Всички замахи вече са изпратени. За да ги пратите пак: Настройки > Изпрати всички.' : 'All swings were already sent. To send them all again: Settings > Send all.', 5000);
   busy(bg ? 'Подготвям замахите за Claude…' : 'Preparing your swings for Claude…');
   const r3 = v => Math.round(v * 1000) / 1000;
   const data = { app: 'golf-swing-coach', version: APP_VERSION, created: new Date().toISOString(), ua: navigator.userAgent,
-    golfer: { hand: settings.hand, heightCm: settings.heightCm, lang: LG() }, pose: pose ? { ...pose.stats } : null,
+    golfer: { name: me().name, hand: settings.hand, heightCm: settings.heightCm, lang: LG() }, pose: pose ? { ...pose.stats } : null,
     note: all ? 'all swings' : `only swings not sent before (${list.length} of ${every.length})`,
     swings: list.map(({ frames, ...r }) => ({ ...r, frames: frames.map(f => ({ t: r3(f.t), lm: f.lm.map(r3) })) })) };
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-  const file = new File([blob], `${all ? 'all' : 'new'}-swings-${list.length}-${dayKey()}.json`, { type: 'application/json' });
+  const file = new File([blob], `${me().name.replace(/[^\p{L}\p{N}]+/gu, '-')}-${all ? 'all' : 'new'}-swings-${list.length}-${dayKey()}.json`, { type: 'application/json' });
   shareFileWithTap(file, blob, async () => {
     const now = Date.now();
     for (const s of list) { s.sentAt = now; await store.updateSwing(s); }
@@ -984,7 +1000,7 @@ async function sendToClaude(all = false) {
 $('#btnExportAll').onclick = () => sendToClaude(true);
 $('#libSend').onclick = () => sendToClaude(false);
 $('#btnExport').onclick = async () => {
-  const all = await store.listSwings();
+  const all = await mySwings();
   const data = all.map(({ frames, ...r }) => r);
   const blob = new Blob([JSON.stringify({ exported: new Date().toISOString(), swings: data }, null, 1)], { type: 'application/json' });
   const file = new File([blob], `golf-swings-${dayKey()}.json`, { type: 'application/json' });
@@ -996,7 +1012,70 @@ $('#btnClear').onclick = async () => {
   await store.clearAll(); thumbUrls.clear(); toast('All swings deleted'); openSettings();
 };
 
+// ---------------- golfer switcher ----------------
+const PT = {
+  en: { title: 'Golfers', add: 'Add a golfer', name: 'Name', plays: 'Plays', height: 'Height (cm)', addBtn: '+ Add golfer', note: 'Each golfer has their own swings, settings, progress, coach plan and send-to-Claude file. Switch golfer before they hit balls.',
+    swings: n => `${n} swings`, using: 'Active', use: 'Use', rename: 'Rename', del: 'Delete', right: 'right-handed', left: 'left-handed',
+    confirmDel: n => `Delete ${n} and ALL their swings? This cannot be undone.`, needName: 'Type a name first', switched: n => `Now recording for ${n}` },
+  bg: { title: 'Голфъри', add: 'Добави голфър', name: 'Име', plays: 'Играе', height: 'Ръст (см)', addBtn: '+ Добави голфър', note: 'Всеки голфър има свои замахи, настройки, напредък, план и файл за Claude. Сменете голфъра, преди да започне да удря.',
+    swings: n => `${n} замаха`, using: 'Активен', use: 'Избери', rename: 'Преименувай', del: 'Изтрий', right: 'дясна ръка', left: 'лява ръка',
+    confirmDel: n => `Да изтрия ли ${n} и ВСИЧКИ негови замахи? Това не може да се върне.`, needName: 'Първо напишете име', switched: n => `Записвам за ${n}` },
+};
+const pt = k => (PT[LG()] || PT.en)[k];
+function renderProfileChip() { $('#btnProfile').textContent = `👤 ${me().name} ▾`; }
+async function openProfiles() {
+  const all = await store.listSwings();
+  $('#prTitle').textContent = pt('title'); $('#prAddT').textContent = pt('add'); $('#prNameL').textContent = pt('name');
+  $('#prHandL').textContent = pt('plays'); $('#prHeightL').textContent = pt('height'); $('#prAdd').textContent = pt('addBtn'); $('#prNote').textContent = pt('note');
+  $('#prList').innerHTML = profiles.map(p => {
+    const n = all.filter(s => (s.profileId || 'p0') === p.id).length;
+    return `<div class="golfer ${p.id === activeId ? 'active' : ''}" data-id="${p.id}"><div class="avatar">${esc((p.name[0] || '?').toUpperCase())}</div>
+      <div class="gname"><b>${esc(p.name)}</b><span class="muted small">${esc(pt('swings')(n))} · ${p.hand === 'L' ? pt('left') : pt('right')} · ${p.heightCm} cm</span></div>
+      ${p.id === activeId ? `<span class="chip active">${pt('using')}</span>` : `<button class="btn small primary" data-act="use">${pt('use')}</button>`}
+      <button class="icon-btn" data-act="ren" aria-label="${pt('rename')}">✎</button>${profiles.length > 1 ? `<button class="icon-btn" data-act="del" aria-label="${pt('del')}">🗑</button>` : ''}</div>`;
+  }).join('');
+  $$('#prList .golfer').forEach(el => {
+    const id = el.dataset.id;
+    el.querySelector('[data-act=use]')?.addEventListener('click', () => switchProfile(id));
+    el.querySelector('[data-act=ren]').onclick = () => {
+      const p = profiles.find(x => x.id === id); const nm = prompt(pt('rename'), p.name);
+      if (nm && nm.trim()) { p.name = nm.trim().slice(0, 24); saveProfiles(); renderProfileChip(); openProfiles(); }
+    };
+    el.querySelector('[data-act=del]')?.addEventListener('click', async () => {
+      const p = profiles.find(x => x.id === id);
+      if (!confirm(pt('confirmDel')(p.name))) return;
+      for (const s of (await store.listSwings()).filter(s => (s.profileId || 'p0') === id)) await store.deleteSwing(s.id);
+      profiles = profiles.filter(x => x.id !== id);
+      if (activeId === id) activeId = profiles[0].id;
+      localStorage.setItem('gsc-profiles', JSON.stringify(profiles)); switchProfile(activeId, true);
+    });
+  });
+  $('#profiles').classList.remove('hidden');
+}
+function switchProfile(id, quiet = false) {
+  saveProfiles();
+  activeId = id;
+  const p = me(); for (const k of PERSONAL) if (p[k] !== undefined) settings[k] = p[k];
+  saveSettings(); renderProfileChip();
+  L.sessionSwings = []; L.count = 0; $('#swingCounter').textContent = '0'; $('#lastSwing').innerHTML = ''; $('#importReport').innerHTML = '';
+  thumbUrls.clear();
+  const tab = ($$('.tabbar button').find(b => b.classList.contains('active')) || {}).dataset?.tab || 'record';
+  showTab(tab); openProfiles();
+  if (!quiet) toast(pt('switched')(p.name));
+}
+$('#btnProfile').onclick = openProfiles;
+$('#prClose').onclick = () => $('#profiles').classList.add('hidden');
+$('#prAdd').onclick = () => {
+  const name = $('#prName').value.trim();
+  if (!name) return toast(pt('needName'));
+  const p = { id: 'p' + uid(), name: name.slice(0, 24), hand: $('#prHand').value, heightCm: Math.max(120, Math.min(220, +$('#prHeight').value || 178)), focus: '' };
+  profiles.push(p); $('#prName').value = '';
+  localStorage.setItem('gsc-profiles', JSON.stringify(profiles));
+  switchProfile(p.id);
+};
+
 // ---------------- boot ----------------
+renderProfileChip(); saveProfiles();
 applyUI();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => {};

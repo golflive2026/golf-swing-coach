@@ -17,7 +17,7 @@
 <body>
 <header class="topbar">
   <div class="brand"><span class="logo">⛳</span> Swing Coach</div>
-  <button class="icon-btn" id="btnSettings" aria-label="Settings">⚙︎</button>
+  <div class="top-right"><button class="profile-chip" id="btnProfile">👤 Me ▾</button><button class="icon-btn" id="btnSettings" aria-label="Settings">⚙︎</button></div>
 </header>
 
 <main>
@@ -140,6 +140,24 @@
       <button class="btn secondary" id="vShare" data-t="share">Send to Claude for a deep review</button>
       <button class="btn danger" id="vDelete" data-t="del">Delete swing</button>
     </div>
+  </div>
+</div>
+
+<!-- GOLFER PROFILES -->
+<div class="sheet hidden" id="profiles">
+  <div class="sheet-head"><button class="icon-btn" id="prClose" aria-label="Close">✕</button><div class="sheet-title" id="prTitle">Golfers</div><span></span></div>
+  <div class="sheet-body">
+    <div id="prList"></div>
+    <div class="card">
+      <b id="prAddT">Add a golfer</b>
+      <div class="form" style="margin-top:10px">
+        <label><span id="prNameL">Name</span> <input type="text" id="prName" maxlength="24" autocomplete="off"></label>
+        <label><span id="prHandL">Plays</span> <select id="prHand"><option value="R">Right-handed</option><option value="L">Left-handed</option></select></label>
+        <label><span id="prHeightL">Height (cm)</span> <input type="number" id="prHeight" min="120" max="220" value="178" inputmode="numeric"></label>
+        <button class="btn primary" id="prAdd">+ Add golfer</button>
+      </div>
+    </div>
+    <p class="muted small" id="prNote">Each golfer has their own swings, settings, progress, coach plan and send-to-Claude file. Switch golfer before they hit balls.</p>
   </div>
 </div>
 
