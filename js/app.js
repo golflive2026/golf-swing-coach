@@ -9,6 +9,7 @@ import { speak, stopSpeaking, unlockVoice, configureVoice, voices, hasVoice, ran
 import { lineChart, barList } from './charts.js';
 import { makeVideo, loaded, grabFrame, toBlob, scanVideo, cutClip, pickTimeScale, estimateTs } from './media.js';
 import { initPutting } from './putt-app.js';
+import { FrameCapture, frameCaptureSupported } from './framecap.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -29,7 +30,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.0.6';
+const APP_VERSION = '2.1';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -149,21 +150,40 @@ async function startCameraInner() {
   L.ar = cam.videoWidth / cam.videoHeight;
   $('#stage').style.aspectRatio = `${cam.videoWidth} / ${cam.videoHeight}`;
   camCanvas.width = cam.videoWidth; camCanvas.height = cam.videoHeight;
+  L.events = [];
   L.rec = new ClipRecorder(L.stream, { bitrate: BITRATES[settings.quality] });
-  const startClip = t => { enqueue(() => L.rec.start().then(p => { L.recStart = p / 1000; })); L.recStart = t; };
+  // clips from the camera frames + WebCodecs when the phone can (iPhone MediaRecorder is unreliable)
+  L.fc = null;
+  try { if (await frameCaptureSupported()) L.fc = new FrameCapture(cam, { fps: 30, bitrate: Math.min(2_500_000, BITRATES[settings.quality]) }); } catch (e) { logEv('framecap-error', { err: String(e.message || e) }); }
+  logEv('recorder', { kind: L.fc ? 'frames+webcodecs' : 'mediarecorder', mime: L.fc ? 'video/mp4' : L.rec.mime });
+  const startClip = t => { if (L.fc) return; enqueue(() => L.rec.start().then(p => { L.recStart = p / 1000; })); L.recStart = t; };
   L.cap = new AutoCapture({
     ar: L.ar,
     onArm: t => { startClip(t); $('#recDot').classList.remove('hidden'); logEv('arm'); },
     onRearm: t => { startClip(t); logEv('rearm'); },
-    onCancel: () => { enqueue(async () => L.rec.discard()); $('#recDot').classList.add('hidden'); logEv('cancel'); },
-    onComplete: (t, frames) => {
+    onCancel: () => { if (!L.fc) enqueue(async () => L.rec.discard()); $('#recDot').classList.add('hidden'); logEv('cancel'); },
+    onComplete: (t, frames, sw) => {
       $('#recDot').classList.add('hidden');
       logEv('swing', { n: frames.length });
       const thumb = snapCamera(); // the finish position, in case the video is lost
+      if (L.fc) { // cut just the swing out of the frame buffer
+        const T = sw && sw.times || {};
+        const tA = T.address ?? T.takeaway ?? T.top ?? frames[0].t, tE = T.finish ?? frames[frames.length - 1].t;
+        const c0 = Math.max(frames[0].t, tA - 1.0), c1 = Math.min(t, tE + 1.0);
+        enqueue(async () => {
+          let blob = null, start = c0;
+          try { const c = await L.fc.clip(c0, c1); blob = c.blob; start = c.start; logEv('clip', { size: blob.size, frames: c.frames, enc: 'webcodecs', dropped: L.fc.dropped }); }
+          catch (e) { logEv('clip-error', { err: String(e.message || e) }); }
+          const rel = frames.filter(f => f.t >= c0 - 0.05 && f.t <= c1 + 0.05).map(f => ({ t: +(f.t - start).toFixed(4), lm: f.lm }));
+          await processLiveClip(blob, rel, thumb);
+        });
+        return;
+      }
+      const r0 = L.recStart; // read now: the next recording may start before this one is processed
       enqueue(async () => {
         const blob = await L.rec.stop();
         logEv('clip', { size: blob ? blob.size : 0, type: blob ? blob.type : '', err: L.rec.error || '' });
-        const rel = frames.map(f => ({ t: +(f.t - L.recStart).toFixed(4), lm: f.lm }));
+        const rel = frames.map(f => ({ t: +(f.t - r0).toFixed(4), lm: f.lm }));
         await processLiveClip(blob, rel, thumb);
       });
     },
@@ -175,7 +195,7 @@ async function startCameraInner() {
       else if (st === 'frame') setPill('Step into the frame');
     },
   });
-  L.on = true; L.count = 0; L.sessionSwings = []; L.events = []; $('#liveReport').innerHTML = '';
+  L.on = true; L.count = 0; L.sessionSwings = []; $('#liveReport').innerHTML = '';
   $('#stageEmpty').classList.add('hidden'); $('#swingCounter').classList.remove('hidden'); $('#swingCounter').textContent = '0';
   $('#btnCam').textContent = ui('stop'); $('#btnCam').classList.remove('primary');
   setPill('Step into frame: head to feet');
@@ -193,6 +213,7 @@ function enqueue(fn) { L.queue = L.queue.then(fn).catch(e => console.warn(e)); r
 function stopCamera(silent = false) {
   L.on = false;
   if (L.rec) L.rec.discard();
+  if (L.fc) { L.fc.clear(); L.fc = null; }
   L.stream?.getTracks().forEach(t => t.stop());
   L.stream = null; cam.srcObject = null;
   camCtx.clearRect(0, 0, camCanvas.width, camCanvas.height);
@@ -236,6 +257,7 @@ function loop() {
     framingCheck(feet && head, say(LG(), feet ? 'head' : 'feet'));
   } else framingCheck(false, say(LG(), 'nobody'));
   L.cap.push(t, lm);
+  if (L.fc) L.fc.push(t);
   L.diag.push({ t, lm }); while (L.diag.length && t - L.diag[0].t > 60) L.diag.shift();
   $('#trackInfo').textContent = `AI ${L.fpsT.length} fps${L.fpsT.length < 12 ? ' · slow: try Fast model' : ''}`;
   if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(loop); else requestAnimationFrame(loop);
@@ -518,6 +540,11 @@ async function openViewer(id) {
   if (rec.noVideo) $('#vSkel').checked = true;
   $('#vFav').textContent = rec.fav ? '★' : '☆';
   await loaded(vv);
+  if (vv.error || !vv.videoWidth) { // the phone saved a broken video: show the skeleton on a blank timeline
+    URL.revokeObjectURL(V.url); V.url = URL.createObjectURL(await blankVideo(rec.ar || 0.5625)); vv.src = V.url;
+    await loaded(vv); rec.noVideo = true; $('#vSkel').checked = true;
+    toast(LG() === 'bg' ? 'Видеото на този замах е повредено: показвам само скелета' : 'This swing\'s video is broken: showing the skeleton only', 3500);
+  }
   $('#vStage').style.aspectRatio = `${vv.videoWidth} / ${vv.videoHeight}`;
   vc.width = vv.videoWidth; vc.height = vv.videoHeight;
   vv.currentTime = rec.start || 0;
