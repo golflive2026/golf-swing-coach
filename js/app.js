@@ -29,7 +29,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.0.2';
+const APP_VERSION = '2.0.3';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 const DEFAULTS = { lang: 'en', heightCm: 178, hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 0.95, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
@@ -64,7 +64,7 @@ const UI = {
     sendAll: '📤 Изпрати всички замахи на Claude (отново)', start: 'Пусни камерата', stop: 'Спри камерата', play: 'Пусни', pause: 'Пауза', next: 'Напред ▶︎', done: 'Готово ✓', auto: '▶︎ Преведи ме през всички стъпки', stopV: '■ Спри' },
 };
 const ui = k => (UI[LG()] || UI.en)[k] ?? UI.en[k];
-function applyUI() { if (putting) putting.applyText(); $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); document.documentElement.lang = LG(); }
+function applyUI() { if (putting) putting.applyText(); const av = document.getElementById('appVer'); if (av) av.textContent = 'v' + APP_VERSION; $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); document.documentElement.lang = LG(); }
 const posName = k => (POS_NAMES[LG()] || POS_NAMES.en)[k] || k;
 saveSettings();
 
