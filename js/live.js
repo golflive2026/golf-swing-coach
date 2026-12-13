@@ -77,7 +77,9 @@ export class AutoCapture {
   _check(t, force) {
     if (t - this.lastCheck < 0.35 || this.frames.length < 8) return false;
     this.lastCheck = t;
-    const sw = findSwings(this.frames, this.ar, { ts: 1 });
+    // live: only complete swings that start from a still address (practice moves and partial
+    // motions are left out)
+    const sw = findSwings(this.frames, this.ar, { ts: 1 }).filter(s => !s.partial.address);
     if (!sw.length) return false;
     const s = sw[0];
     // wait for the finish (unless the golfer left the frame: then keep what we have)

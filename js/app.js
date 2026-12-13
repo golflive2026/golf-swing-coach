@@ -30,7 +30,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.1';
+const APP_VERSION = '2.2';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -170,12 +170,16 @@ async function startCameraInner() {
         const T = sw && sw.times || {};
         const tA = T.address ?? T.takeaway ?? T.top ?? frames[0].t, tE = T.finish ?? frames[frames.length - 1].t;
         const c0 = Math.max(frames[0].t, tA - 1.0), c1 = Math.min(t, tE + 1.0);
+        const fc = L.fc, taken = fc.take(c0, c1);
+        // thumbnail: the camera frame at the top of the backswing
+        const topT = T.top ?? T.impact ?? c0;
+        const near = taken.reduce((a, f) => (!a || Math.abs(f.t - topT) < Math.abs(a.t - topT) ? f : a), null);
         enqueue(async () => {
           let blob = null, start = c0;
-          try { const c = await L.fc.clip(c0, c1); blob = c.blob; start = c.start; logEv('clip', { size: blob.size, frames: c.frames, enc: 'webcodecs', dropped: L.fc.dropped }); }
+          try { const c = await fc.clip(c0, c1, taken); blob = c.blob; start = c.start; logEv('clip', { size: blob.size, frames: c.frames, enc: 'webcodecs', dropped: fc.dropped }); }
           catch (e) { logEv('clip-error', { err: String(e.message || e) }); }
           const rel = frames.filter(f => f.t >= c0 - 0.05 && f.t <= c1 + 0.05).map(f => ({ t: +(f.t - start).toFixed(4), lm: f.lm }));
-          await processLiveClip(blob, rel, thumb);
+          await processLiveClip(blob, rel, near && near.blob ? Promise.resolve(near.blob) : thumb, { trusted: !!blob });
         });
         return;
       }
@@ -297,15 +301,15 @@ async function blankVideo(ar) {
   const r = await fetch(ar < 1 ? 'assets/blank-portrait.mp4' : 'assets/blank-landscape.mp4');
   return r.blob();
 }
-async function processLiveClip(blob, frames, thumbP) {
+async function processLiveClip(blob, frames, thumbP, { trusted = false } = {}) {
   const bg = LG() === 'bg';
   let noVideo = false;
   try {
     const end = frames.length ? frames[frames.length - 1].t - 0.6 : 0;
-    if (!(await clipOk(blob, end))) { noVideo = true; logEv('clip-bad', { size: blob ? blob.size : 0 }); blob = await blankVideo(L.ar); }
+    if (!trusted && !(await clipOk(blob, end))) { noVideo = true; logEv('clip-bad', { size: blob ? blob.size : 0 }); blob = await blankVideo(L.ar); }
   } catch (e) { logEv('clip-check-error', { err: String(e.message || e) }); }
   let rec = null;
-  try { rec = await buildSwing({ blob, frames, ar: L.ar, ts: 1, source: 'live', noVideo, thumb: noVideo ? await thumbP : null }); }
+  try { rec = await buildSwing({ blob, frames, ar: L.ar, ts: 1, source: 'live', noVideo, thumb: noVideo || trusted ? await thumbP : null, skipThumb: trusted }); }
   catch (e) { logEv('save-error', { err: String(e.message || e) }); setPill(bg ? 'Замахът не се записа: грешка' : 'Swing not saved: error', 'warn'); return; }
   logEv(rec ? 'saved' : 'not-a-swing', { noVideo });
   if (!rec) { setPill(bg ? 'Не е пълен замах · не е записан' : 'Not a full swing · not saved'); return; }
@@ -333,7 +337,7 @@ $('#btnDiagS').onclick = () => exportDiagnostics();
 $('#puDiag').onclick = () => exportDiagnostics();
 
 // ---------------- build + save a swing ----------------
-async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDate = null, noVideo = false, thumb: thumbIn = null }) {
+async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDate = null, noVideo = false, thumb: thumbIn = null, skipThumb = false }) {
   const swings = findSwings(frames, ar, { ts });
   if (!swings.length) return null;
   const seg = swings[0];
@@ -348,7 +352,7 @@ async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDat
   // no overall score when the start of the swing is missing (too many checks can't be made)
   const score = partial.address === true ? null : swingScore(faults);
   let thumb = thumbIn;
-  if (!noVideo) try {
+  if (!noVideo && !skipThumb) try {
     const url = URL.createObjectURL(blob); const v = makeVideo(url);
     await loaded(v); thumb = await toBlob(await grabFrame(v, seg.times.top, 300));
     v.remove(); URL.revokeObjectURL(url);
@@ -1188,7 +1192,7 @@ $('#prAdd').onclick = () => {
 };
 
 // ---------------- re-analyse saved swings when the engine improves ----------------
-const ENGINE_VERSION = '1.10';
+const ENGINE_VERSION = '1.11';
 // the slow-motion speed of the golfer's imported videos (from hand speed, so one wrong guess cannot spread)
 function typicalTs(recs) {
   const e = recs.filter(r => r.source === 'import' && r.frames?.length).map(r => estimateTs(r.frames, r.ar)).filter(Number.isFinite).sort((a, b) => a - b);

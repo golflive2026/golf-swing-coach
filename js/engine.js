@@ -103,13 +103,15 @@ export function findSwings(frames, ar, { ts = 1 } = {}) {
     if (!isMax) continue;
     let lowB = Infinity, lowA = Infinity;
     for (let k = i - 1; k >= 0 && t[i] - t[k] <= 3 * ts; k--) lowB = Math.min(lowB, h[k]);
-    for (let k = i + 1; k < n && t[k] - t[i] <= 1.0 * ts; k++) lowA = Math.min(lowA, h[k]);
+    // (up to 4 s: the hands can stop at the top for seconds before the downswing)
+    for (let k = i + 1; k < n && t[k] - t[i] <= 4.0 * ts; k++) lowA = Math.min(lowA, h[k]);
     const range = h[i] - lowB;
     const full = range >= 0.8 && h[i] - lowA >= 0.45 * range;
     const partialStart = h[i] - lowA >= 0.8; // clip started after address: judge by the downswing
     if (!full && !partialStart) continue;
     const seg = segment(S, i, ts);
     if (!seg) continue;
+    if (!bodySteady(frames, ar, seg)) continue;
     swings.push(seg);
     let e = seg.finish ?? seg.lastFrame ?? seg.impact;
     const hiLevel = h[seg.impact] + 0.4 * (h[e] - h[seg.impact]);
@@ -117,6 +119,40 @@ export function findSwings(frames, ar, { ts = 1 } = {}) {
     skipUntil = t[e] + 0.3 * ts;
   }
   return swings;
+}
+
+// A golf swing happens in one place: the body keeps its size on screen (no walking to or from the
+// camera), the hips stay over the feet and both hands stay on the club. Measured from the takeaway
+// to impact. Checked on 29 real swings (size change <= 1.38x, hips <= 0.30 torso) against walking
+// caught by the live camera (size change >= 1.9x, hips >= 0.6 torso).
+export function bodySteady(frames, ar, seg) {
+  const T = seg.times, ts = seg.ts || 1;
+  const a = T.takeaway ?? T.address ?? T.top - 0.6 * ts, b = T.impact;
+  const L = [];
+  for (const f of frames) if (f.lm && f.t >= a - 0.05 && f.t <= b + 0.05) L.push(f.lm);
+  if (L.length < 4) return true;
+  const torso = L.map(l => Math.hypot(((l[33] + l[36]) - (l[69] + l[72])) / 2 * ar, ((l[34] + l[37]) - (l[70] + l[73])) / 2));
+  const Tm = median(torso) || 0.2;
+  const sm = torso.map((_, i) => median(torso.slice(Math.max(0, i - 2), i + 3)));
+  const scale = Math.max(...sm) / Math.max(1e-6, Math.min(...sm));
+  const hx = L.map(l => (l[69] + l[72]) / 2 * ar), hy = L.map(l => (l[70] + l[73]) / 2);
+  const hipMove = Math.hypot(Math.max(...hx) - Math.min(...hx), Math.max(...hy) - Math.min(...hy)) / Tm;
+  const wd = L.filter(l => l[47] > 0.3 && l[50] > 0.3).map(l => Math.hypot((l[45] - l[48]) * ar, l[46] - l[49]));
+  const wrist = wd.length >= 3 ? median(wd) / Tm : 0;
+  // a real address: the hands are still just before the takeaway (not passing through the bottom
+  // of a practice swing or a follow-through). Real swings <= 0.36 torso, false catches ~1.1
+  let addr = 0;
+  if (T.takeaway != null) {
+    const A = frames.filter(f => f.lm && f.t >= T.takeaway - 0.35 * ts && f.t <= T.takeaway);
+    if (A.length >= 3) {
+      const ax = A.map(f => (f.lm[45] + f.lm[48]) / 2 * ar), ay = A.map(f => (f.lm[46] + f.lm[49]) / 2);
+      addr = Math.hypot(Math.max(...ax) - Math.min(...ax), Math.max(...ay) - Math.min(...ay)) / Tm;
+    }
+  }
+  // standing right in front of the phone (body much bigger than a full-body view): not a swing view
+  const near = median(torso.map((v, i) => Math.abs(((L[i][34] + L[i][37]) - (L[i][70] + L[i][73])) / 2)));
+  seg.steady = { scale: +scale.toFixed(2), hipMove: +hipMove.toFixed(2), wrist: +wrist.toFixed(2), addr: +addr.toFixed(2), torsoH: +near.toFixed(2) };
+  return scale <= 1.55 && hipMove <= 0.6 && wrist <= 1.35 && addr <= 0.55 && near <= 0.42;
 }
 
 // Sub-frame time where h crosses `level` between frames k-1 and k.
@@ -201,7 +237,9 @@ function segmentFull(S, topGuess, ts) {
   times.topArrive = t[tp.topArrive];
   const backswing = (times.top - times.takeaway) / ts;
   const downswing = (times.impact - times.top) / ts;
-  if (downswing <= 0.06 || downswing > 0.8 || backswing < 0.2 || backswing > 3.5) return null;
+  // (the hands may stop at the top for a few seconds in a pause drill: the climb itself must be < 3.5 s)
+  const climb = (times.topArrive - times.takeaway) / ts;
+  if (downswing <= 0.06 || downswing > 0.8 || backswing < 0.2 || climb > 3.5 || backswing > 7.5) return null;
   if (downswing > backswing * 1.1) return null; // fast-up / slow-down = follow-through, not a swing
   return { ...pos, impactLow: imp.impactLow, lastFrame: end.last, ts, times, partial: { address: false, finish: end.finish == null || end.cut } };
 }
@@ -280,7 +318,11 @@ function transition(S, hiIdx, from, impactLow) {
 // Impact: hands back down to address height (sub-frame timing by interpolation).
 function findImpact(S, top, hA, rng, ts) {
   const { t, h, n } = S;
-  const win = k => k < n && t[k] - t[top] <= 1.0 * ts;
+  // a long stop at the top (a pause drill, or his stop-start fault) can last seconds:
+  // the 1 s search starts when the hands leave the top zone (at most 4 s later)
+  let fall = top;
+  while (fall + 1 < n && t[fall + 1] - t[top] <= 4 * ts && h[fall + 1] >= hA + 0.7 * rng) fall++;
+  const win = k => k < n && t[k] - t[fall] <= 1.0 * ts;
   let impact = -1, impLevel = hA + 0.05 * rng;
   for (let k = top + 1; win(k); k++) if (h[k] <= impLevel) { impact = k; break; }
   if (impact < 0) { impLevel = hA + 0.2 * rng; for (let k = top + 1; win(k); k++) if (h[k] <= impLevel) { impact = k; break; } }

@@ -37,12 +37,14 @@ export class FrameCapture {
     while (this.frames.length && t - this.frames[0].t > this.keep) this.frames.shift();
   }
   clear() { this.frames = []; }
-  // MP4 of the frames between t0 and t1; times in the clip start at 0 = t0
-  async clip(t0, t1) {
+  // take the frames NOW (the buffer keeps moving while earlier swings are still being saved)
+  take(t0, t1) { return this.frames.filter(f => f.t >= t0 && f.t <= t1); }
+  // MP4 of the frames between t0 and t1 (or of a list from take()); times in the clip start at 0
+  async clip(t0, t1, taken = null) {
     const codec = await frameCaptureSupported(this.w, this.h);
     if (!codec) throw new Error('no H.264 encoder');
     for (let i = 0; i < 50 && this.pending > 0; i++) await new Promise(r => setTimeout(r, 20));
-    const list = this.frames.filter(f => f.t >= t0 && f.t <= t1 && f.blob);
+    const list = (taken || this.frames.filter(f => f.t >= t0 && f.t <= t1)).filter(f => f.blob);
     if (list.length < 5) throw new Error(`only ${list.length} frames`);
     const target = new ArrayBufferTarget();
     const muxer = new Muxer({ target, video: { codec: 'avc', width: this.w, height: this.h, frameRate: this.fps }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
