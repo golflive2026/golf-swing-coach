@@ -29,8 +29,14 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.0.5';
+const APP_VERSION = '2.0.6';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
+// every error goes into the report for Claude
+const appErrors = [];
+const keepErr = (kind, msg) => { appErrors.push({ t: new Date().toISOString(), kind, msg: String(msg).slice(0, 300) }); while (appErrors.length > 50) appErrors.shift(); };
+window.addEventListener('error', e => keepErr('error', `${e.message} @ ${(e.filename || '').split('/').pop()}:${e.lineno}`));
+window.addEventListener('unhandledrejection', e => keepErr('promise', e.reason && (e.reason.stack || e.reason.message) || e.reason));
+const _warn = console.warn.bind(console); console.warn = (...a) => { keepErr('warn', a.map(x => (x && x.message) || x).join(' ')); _warn(...a); };
 const DEFAULTS = { lang: 'en', heightCm: 178, hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 0.95, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
 const saveSettings = () => { localStorage.setItem('gsc-settings', JSON.stringify(settings)); if (typeof saveProfiles === 'function' && profiles) saveProfiles(); configureVoice({ on: settings.voiceOn, rate: settings.rate, voiceName: settings.voiceName, lang: settings.lang }); };
@@ -56,11 +62,11 @@ const U = () => ({ lang: LG(), heightCm: +settings.heightCm || 178 });
 const UI = {
   en: { tRecord: 'Record', tLibrary: 'Library', tProgress: 'Progress', tCoach: 'Coach', tPutt: 'Putting', hLibrary: 'Swing library', hProgress: 'Progress', hCoach: 'Your coach',
     import: 'Import video', howFilm: 'How to film (1–3 angles)', whatFix: 'What to fix', measure: 'Measurements', share: 'Send to Claude for a deep review', del: 'Delete swing',
-    diag: 'Missed a swing? Send tracking data to Claude', back: '◀︎ Back', repeat: '↻ Repeat', practice: 'Practice now: record with this focus',
+    diag: '📤 Problem or missed swing? Send a report to Claude', back: '◀︎ Back', repeat: '↻ Repeat', practice: 'Practice now: record with this focus',
     sendAll: '📤 Send all swings to Claude (again)', start: 'Start camera', stop: 'Stop camera', play: 'Play', pause: 'Pause', next: 'Next ▶︎', done: 'Done ✓', auto: '▶︎ Talk me through all steps', stopV: '■ Stop' },
   bg: { tRecord: 'Запис', tLibrary: 'Библиотека', tProgress: 'Напредък', tCoach: 'Треньор', tPutt: 'Пат', hLibrary: 'Библиотека с замахи', hProgress: 'Напредък', hCoach: 'Вашият треньор',
     import: 'Внеси видео', howFilm: 'Как да снимате (1–3 ъгъла)', whatFix: 'Какво да поправите', measure: 'Измервания', share: 'Изпрати на Claude за подробен анализ', del: 'Изтрий замаха',
-    diag: 'Пропуснат замах? Изпратете данните на Claude', back: '◀︎ Назад', repeat: '↻ Повтори', practice: 'Тренирай сега с тази цел',
+    diag: '📤 Проблем или пропуснат замах? Изпрати доклад на Claude', back: '◀︎ Назад', repeat: '↻ Повтори', practice: 'Тренирай сега с тази цел',
     sendAll: '📤 Изпрати всички замахи на Claude (отново)', start: 'Пусни камерата', stop: 'Спри камерата', play: 'Пусни', pause: 'Пауза', next: 'Напред ▶︎', done: 'Готово ✓', auto: '▶︎ Преведи ме през всички стъпки', stopV: '■ Спри' },
 };
 const ui = k => (UI[LG()] || UI.en)[k] ?? UI.en[k];
@@ -169,7 +175,7 @@ async function startCameraInner() {
       else if (st === 'frame') setPill('Step into the frame');
     },
   });
-  L.on = true; L.count = 0; L.sessionSwings = [];
+  L.on = true; L.count = 0; L.sessionSwings = []; L.events = []; $('#liveReport').innerHTML = '';
   $('#stageEmpty').classList.add('hidden'); $('#swingCounter').classList.remove('hidden'); $('#swingCounter').textContent = '0';
   $('#btnCam').textContent = ui('stop'); $('#btnCam').classList.remove('primary');
   setPill('Step into frame: head to feet');
@@ -195,6 +201,13 @@ function stopCamera(silent = false) {
   $('#btnCam').textContent = ui('start'); $('#btnCam').classList.add('primary');
   setPill('Camera off');
   if (!silent && L.sessionSwings.length >= 3) speakSessionSummary(L.sessionSwings);
+  if (L.count === 0 && (L.diag.length || L.events.length)) {
+    const bg = LG() === 'bg';
+    $('#liveReport').innerHTML = `<div class="card"><b>${bg ? 'Няма записан замах в тази сесия.' : 'No swing was saved in this session.'}</b>
+      <p class="small">${bg ? 'Изпратете доклада на Claude: в него е всичко, което камерата видя, за да оправя грешката.' : 'Send the report to Claude: it holds what the camera saw, so the problem can be fixed.'}</p>
+      <button class="btn primary wide" id="btnDiag3">📤 ${bg ? 'Изпрати доклад на Claude' : 'Send report to Claude'}</button></div>`;
+    $('#btnDiag3').onclick = () => exportDiagnostics();
+  }
 }
 
 $('#btnFlip').onclick = async () => {
@@ -294,6 +307,8 @@ function speakSessionSummary(swings, short = false) {
 
 $('#btnCam').onclick = () => (L.on ? stopCamera() : startCamera());
 $('#btnDiag').onclick = () => exportDiagnostics();
+$('#btnDiagS').onclick = () => exportDiagnostics();
+$('#puDiag').onclick = () => exportDiagnostics();
 
 // ---------------- build + save a swing ----------------
 async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDate = null, noVideo = false, thumb: thumbIn = null }) {
@@ -434,10 +449,13 @@ async function exportDiagnostics() {
     app: 'golf-swing-coach', version: APP_VERSION, created: new Date().toISOString(), ua: navigator.userAgent,
     settings: { hand: settings.hand, model: settings.model, fps: settings.fps, camera: settings.camera },
     pose: pose ? { ...pose.stats } : null,
-    live: L.diag.length ? { ar: L.ar, mime: L.rec ? L.rec.mime : null, events: L.events, frames: round(L.diag) } : null,
+    live: L.diag.length || L.events.length ? { ar: L.ar, mime: L.rec ? L.rec.mime : pickMime(), events: L.events, frames: round(L.diag) } : null,
     imports: lastScans.map(s => ({ ...s, frames: round(s.frames) })),
   };
-  if (!data.live && !data.imports.length) return toast('Nothing recorded yet: use the camera or import a video first.', 4000);
+  data.errors = appErrors;
+  data.screen = { w: innerWidth, h: innerHeight, standalone: !!navigator.standalone };
+  data.camera = L.stream ? L.stream.getVideoTracks().map(tr => ({ label: tr.label, settings: tr.getSettings ? tr.getSettings() : null })) : null;
+  data.liveStats = { on: L.on, swingsThisSession: L.count, frames: L.diag.length, withBody: L.diag.filter(f => f.lm).length };
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const file = new File([blob], `swing-tracking-${dayKey()}.json`, { type: 'application/json' });
   shareFileWithTap(file, blob);

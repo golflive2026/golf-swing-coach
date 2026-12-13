@@ -42,7 +42,8 @@
     </div>
     <div id="importReport"></div>
     <div id="lastSwing"></div>
-    <button class="btn small wide ghost" id="btnDiag" data-t="diag">Missed a swing? Send tracking data to Claude</button>
+    <div id="liveReport"></div>
+    <button class="btn secondary wide" id="btnDiag" data-t="diag">📤 Problem or missed swing? Send a report to Claude</button>
     <details class="card setup">
       <summary data-t="howFilm">How to film (1–3 angles)</summary>
       <ol>
@@ -114,6 +115,7 @@
     <div id="puLast"></div>
     <div id="puSummary"></div>
     <button class="btn primary wide" id="puSend">📤 Send new putts to Claude</button>
+    <button class="btn secondary wide" id="puDiag" data-t="diag">📤 Problem or missed swing? Send a report to Claude</button>
     <div class="section-head"><h3 id="puListH">Your putts</h3></div>
     <div id="puList"></div>
     <details class="card setup" id="puHow"><summary id="puHowS">How to film putts</summary><div id="puHowBody"></div></details>
@@ -301,6 +303,7 @@
       <div id="storageInfo" class="muted"></div>
       <button class="btn secondary wide" id="btnExportAll" data-t="sendAll">📤 Send all my swings to Claude</button>
       <button class="btn secondary wide" id="btnExport">Export swing results (small JSON)</button>
+      <button class="btn secondary wide" id="btnDiagS" data-t="diag">📤 Problem or missed swing? Send a report to Claude</button>
       <button class="btn wide" id="btnReanalyse">↻ Re-analyse all swings</button>
       <button class="btn danger wide" id="btnClear">Delete all swings</button>
     </div>
