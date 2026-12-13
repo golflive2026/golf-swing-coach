@@ -29,7 +29,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.0.3';
+const APP_VERSION = '2.0.4';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 const DEFAULTS = { lang: 'en', heightCm: 178, hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 0.95, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
@@ -1142,7 +1142,7 @@ $('#prAdd').onclick = () => {
 };
 
 // ---------------- re-analyse saved swings when the engine improves ----------------
-const ENGINE_VERSION = '1.9';
+const ENGINE_VERSION = '1.10';
 // the slow-motion speed of the golfer's imported videos (from hand speed, so one wrong guess cannot spread)
 function typicalTs(recs) {
   const e = recs.filter(r => r.source === 'import' && r.frames?.length).map(r => estimateTs(r.frames, r.ar)).filter(Number.isFinite).sort((a, b) => a - b);

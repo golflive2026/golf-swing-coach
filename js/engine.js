@@ -51,11 +51,16 @@ export function prepare(frames, ar = 9 / 16) {
   const pt = (f, i) => ({ x: f.lm[i * 3] * ar, y: f.lm[i * 3 + 1], v: f.lm[i * 3 + 2] });
   const t = frames.map(f => f.t);
   const handsRaw = [], hpRaw = [], shRaw = [], torso = [];
+  // both hands hold the club: if the camera hardly sees one wrist (hidden behind the body),
+  // its guessed position only adds noise, so follow the wrist it sees
+  const vis = i => frames.reduce((a, f) => a + f.lm[i * 3 + 2], 0) / Math.max(1, n);
+  const vl = vis(LM.lw), vr = vis(LM.rw);
+  const only = vl < 0.35 && vr > 0.6 ? LM.rw : vr < 0.35 && vl > 0.6 ? LM.lw : null;
   for (const f of frames) {
     const sh = mid(pt(f, LM.ls), pt(f, LM.rs));
     const hp = mid(pt(f, LM.lh), pt(f, LM.rh));
     shRaw.push(sh); hpRaw.push(hp);
-    handsRaw.push(mid(pt(f, LM.lw), pt(f, LM.rw)));
+    handsRaw.push(only != null ? pt(f, only) : mid(pt(f, LM.lw), pt(f, LM.rw)));
     torso.push(dist(sh, hp));
   }
   const T = median(torso) || 0.25;
