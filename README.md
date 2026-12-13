@@ -13,3 +13,6 @@ A Putting tab with the same flow as the swing: capture → measure → faults �
 
 Code: `js/putt-engine.js` (face-on), `js/topdown.js` (overhead + stream + marker face), `js/marker.js`, `js/putt-coach.js` (faults, texts), `js/live-putt.js`, `js/putt-app.js` (UI). Tests: `node tests/putt.test.mjs`, `tests/overhead.test.mjs`, `tests/marker.test.mjs`.
 Vendored: js-aruco2 (MIT) and the OpenCV ArUco 4×4 dictionary (BSD), see `vendor/aruco/LICENSE.txt`.
+
+## Live clips (v2.1)
+Live swings are cut from the camera frames kept in memory (last 15 s, 30 fps JPEG) and encoded to MP4 with WebCodecs (`js/framecap.js`, vendored `mp4-muxer`, MIT). iPhone Safari's MediaRecorder gave empty or broken files after a restart, so it is only the fallback.
