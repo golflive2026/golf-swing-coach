@@ -29,7 +29,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.0.4';
+const APP_VERSION = '2.0.5';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 const DEFAULTS = { lang: 'en', heightCm: 178, hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 0.95, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
@@ -113,7 +113,7 @@ async function getPose() {
 // ---------------- live capture ----------------
 const cam = $('#cam'), camCanvas = $('#camOverlay'), camCtx = camCanvas.getContext('2d');
 const L = { on: false, stream: null, rec: null, cap: null, recStart: 0, ar: 9 / 16, count: 0, queue: Promise.resolve(),
-  frameIssueSince: null, frameTipSpoken: 0, wake: null, sessionSwings: [], diag: [], events: [], fpsT: [], starting: false, lastMT: -1 };
+  frameIssueSince: null, frameTipSpoken: 0, wake: null, sessionSwings: [], diag: [], events: [], fpsT: [], starting: false, lastProc: 0 };
 
 function setPill(text, cls = '') { const p = $('#statusPill'); p.textContent = text; p.className = 'pill ' + cls; }
 
@@ -203,12 +203,13 @@ $('#btnFlip').onclick = async () => {
   if (L.on) { stopCamera(true); await startCamera(); }
 };
 
-function loop(_, meta) {
+function loop() {
   if (!L.on) return;
-  // the screen can refresh faster than the camera: track each camera frame once
-  if (meta && meta.mediaTime === L.lastMT) { cam.requestVideoFrameCallback(loop); return; }
-  if (meta) L.lastMT = meta.mediaTime;
+  // the screen can refresh faster than the camera (120 Hz): track at most ~75 frames a second.
+  // (Not by the frame's media time: on iPhone a live camera keeps the same media time.)
   const now = performance.now();
+  if (now - L.lastProc < 1000 / 75) { if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(loop); else requestAnimationFrame(loop); return; }
+  L.lastProc = now;
   let lm = null;
   if (cam.readyState >= 2) lm = pose.detect(cam, now);
   const t = now / 1000;
