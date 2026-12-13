@@ -19,26 +19,29 @@ export class ClipRecorder {
     const opts = { videoBitsPerSecond: this.bitrate };
     if (this.mime) opts.mimeType = this.mime;
     const rec = new MediaRecorder(this.stream, opts);
-    this.rec = rec; this.chunks = [];
+    this.rec = rec; this.chunks = []; this.error = '';
     rec.ondataavailable = e => { if (e.data && e.data.size) this.chunks.push(e.data); };
+    rec.onerror = e => { this.error = String(e?.error?.message || e?.error?.name || 'recorder error'); };
     this.startPerf = performance.now();
     return new Promise(res => {
       rec.onstart = () => { this.startPerf = performance.now(); res(this.startPerf); };
-      rec.start();
+      // data every second: iPhone Safari can lose the end of an MP4 that is only written at stop()
+      try { rec.start(1000); } catch (e) { this.error = String(e.message || e); res(this.startPerf); return; }
       setTimeout(() => res(this.startPerf), 400); // some browsers never fire onstart
     });
   }
+  // Never hangs: iPhone Safari sometimes never fires "stop"; then the data received so far is used.
   stop() {
     const rec = this.rec;
-    if (!rec || rec.state === 'inactive') return Promise.resolve(null);
+    if (!rec) return Promise.resolve(null);
+    const type = () => rec.mimeType || this.mime || 'video/mp4';
+    if (rec.state === 'inactive') { const b = this.chunks.length ? new Blob(this.chunks, { type: type() }) : null; this.rec = null; this.chunks = []; return Promise.resolve(b); }
     return new Promise(res => {
-      rec.onstop = () => {
-        const type = rec.mimeType || this.mime || 'video/mp4';
-        res(new Blob(this.chunks, { type }));
-        this.rec = null; this.chunks = [];
-      };
-      try { rec.requestData && rec.requestData(); } catch {}
-      rec.stop();
+      let done = false;
+      const finish = () => { if (done) return; done = true; const b = this.chunks.length ? new Blob(this.chunks, { type: type() }) : null; this.rec = null; this.chunks = []; res(b); };
+      rec.onstop = () => setTimeout(finish, 50); // let a last dataavailable arrive
+      try { rec.stop(); } catch (e) { this.error = String(e.message || e); }
+      setTimeout(finish, 2500);
     });
   }
   discard() {

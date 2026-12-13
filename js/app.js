@@ -29,7 +29,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.0.1';
+const APP_VERSION = '2.0.2';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 const DEFAULTS = { lang: 'en', heightCm: 178, hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 0.95, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
@@ -113,7 +113,7 @@ async function getPose() {
 // ---------------- live capture ----------------
 const cam = $('#cam'), camCanvas = $('#camOverlay'), camCtx = camCanvas.getContext('2d');
 const L = { on: false, stream: null, rec: null, cap: null, recStart: 0, ar: 9 / 16, count: 0, queue: Promise.resolve(),
-  frameIssueSince: null, frameTipSpoken: 0, wake: null, sessionSwings: [], diag: [], fpsT: [], starting: false };
+  frameIssueSince: null, frameTipSpoken: 0, wake: null, sessionSwings: [], diag: [], events: [], fpsT: [], starting: false, lastMT: -1 };
 
 function setPill(text, cls = '') { const p = $('#statusPill'); p.textContent = text; p.className = 'pill ' + cls; }
 
@@ -147,15 +147,18 @@ async function startCameraInner() {
   const startClip = t => { enqueue(() => L.rec.start().then(p => { L.recStart = p / 1000; })); L.recStart = t; };
   L.cap = new AutoCapture({
     ar: L.ar,
-    onArm: t => { startClip(t); $('#recDot').classList.remove('hidden'); },
-    onRearm: t => startClip(t),
-    onCancel: () => { enqueue(async () => L.rec.discard()); $('#recDot').classList.add('hidden'); },
+    onArm: t => { startClip(t); $('#recDot').classList.remove('hidden'); logEv('arm'); },
+    onRearm: t => { startClip(t); logEv('rearm'); },
+    onCancel: () => { enqueue(async () => L.rec.discard()); $('#recDot').classList.add('hidden'); logEv('cancel'); },
     onComplete: (t, frames) => {
       $('#recDot').classList.add('hidden');
+      logEv('swing', { n: frames.length });
+      const thumb = snapCamera(); // the finish position, in case the video is lost
       enqueue(async () => {
         const blob = await L.rec.stop();
+        logEv('clip', { size: blob ? blob.size : 0, type: blob ? blob.type : '', err: L.rec.error || '' });
         const rel = frames.map(f => ({ t: +(f.t - L.recStart).toFixed(4), lm: f.lm }));
-        if (blob && blob.size) processLiveClip(blob, rel);
+        await processLiveClip(blob, rel, thumb);
       });
     },
     onStatus: st => {
@@ -200,8 +203,11 @@ $('#btnFlip').onclick = async () => {
   if (L.on) { stopCamera(true); await startCamera(); }
 };
 
-function loop() {
+function loop(_, meta) {
   if (!L.on) return;
+  // the screen can refresh faster than the camera: track each camera frame once
+  if (meta && meta.mediaTime === L.lastMT) { cam.requestVideoFrameCallback(loop); return; }
+  if (meta) L.lastMT = meta.mediaTime;
   const now = performance.now();
   let lm = null;
   if (cam.readyState >= 2) lm = pose.detect(cam, now);
@@ -231,9 +237,43 @@ function framingCheck(ok, msg) {
   }
 }
 
-async function processLiveClip(blob, frames) {
-  const rec = await buildSwing({ blob, frames, ar: L.ar, ts: 1, source: 'live' });
-  if (!rec) { setPill('Not a full swing · not saved'); return; }
+// what happened in live capture (sent with "Send tracking data to Claude")
+function logEv(ev, info = {}) { L.events.push({ t: +(performance.now() / 1000).toFixed(2), ev, ...info }); while (L.events.length > 200) L.events.shift(); }
+function snapCamera() {
+  try {
+    const sc = Math.min(1, 300 / cam.videoWidth), c = document.createElement('canvas');
+    c.width = Math.round(cam.videoWidth * sc); c.height = Math.round(cam.videoHeight * sc);
+    c.getContext('2d').drawImage(cam, 0, 0, c.width, c.height);
+    return toBlob(c);
+  } catch { return Promise.resolve(null); }
+}
+// Is the recorded clip playable and long enough to hold the swing? (iPhone Safari can cut MP4s short)
+async function clipOk(blob, needEnd) {
+  if (!blob || blob.size < 2000) return false;
+  const url = URL.createObjectURL(blob), v = makeVideo(url);
+  try {
+    await loaded(v);
+    if (!(v.videoWidth > 0) || v.readyState < 1) return false;
+    return !Number.isFinite(v.duration) || v.duration >= needEnd - 0.3;
+  } catch { return false; } finally { v.remove(); URL.revokeObjectURL(url); }
+}
+async function blankVideo(ar) {
+  const r = await fetch(ar < 1 ? 'assets/blank-portrait.mp4' : 'assets/blank-landscape.mp4');
+  return r.blob();
+}
+async function processLiveClip(blob, frames, thumbP) {
+  const bg = LG() === 'bg';
+  let noVideo = false;
+  try {
+    const end = frames.length ? frames[frames.length - 1].t - 0.6 : 0;
+    if (!(await clipOk(blob, end))) { noVideo = true; logEv('clip-bad', { size: blob ? blob.size : 0 }); blob = await blankVideo(L.ar); }
+  } catch (e) { logEv('clip-check-error', { err: String(e.message || e) }); }
+  let rec = null;
+  try { rec = await buildSwing({ blob, frames, ar: L.ar, ts: 1, source: 'live', noVideo, thumb: noVideo ? await thumbP : null }); }
+  catch (e) { logEv('save-error', { err: String(e.message || e) }); setPill(bg ? 'Замахът не се записа: грешка' : 'Swing not saved: error', 'warn'); return; }
+  logEv(rec ? 'saved' : 'not-a-swing', { noVideo });
+  if (!rec) { setPill(bg ? 'Не е пълен замах · не е записан' : 'Not a full swing · not saved'); return; }
+  if (noVideo) toast(bg ? 'iPhone не запази видеото: замахът е записан само със скелета' : 'iPhone did not save the video: swing saved with the skeleton only', 4000);
   L.count++; L.sessionSwings.push(rec);
   $('#swingCounter').textContent = L.count;
   setPill(`Swing ${L.count} saved${rec.score != null ? ' · score ' + rec.score : ' · partial'}`, 'armed');
@@ -255,7 +295,7 @@ $('#btnCam').onclick = () => (L.on ? stopCamera() : startCamera());
 $('#btnDiag').onclick = () => exportDiagnostics();
 
 // ---------------- build + save a swing ----------------
-async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDate = null }) {
+async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDate = null, noVideo = false, thumb: thumbIn = null }) {
   const swings = findSwings(frames, ar, { ts });
   if (!swings.length) return null;
   const seg = swings[0];
@@ -269,8 +309,8 @@ async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDat
   const faults = detectFaults(view, metrics);
   // no overall score when the start of the swing is missing (too many checks can't be made)
   const score = partial.address === true ? null : swingScore(faults);
-  let thumb = null;
-  try {
+  let thumb = thumbIn;
+  if (!noVideo) try {
     const url = URL.createObjectURL(blob); const v = makeVideo(url);
     await loaded(v); thumb = await toBlob(await grabFrame(v, seg.times.top, 300));
     v.remove(); URL.revokeObjectURL(url);
@@ -279,7 +319,7 @@ async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDat
     id: uid(), createdAt: Date.now(), day: dayKey(), source, ar, ts, hand: settings.hand, view, profileId: activeId,
     frames: kept, seg: seg2, metrics, faults, score, mime: blob.type, size: blob.size, start: Math.max(0, t0), fav: false,
     partial: (partial.address || partial.finish) ? partial : null, skipped, fileName, fileDate,
-    focus: settings.focus || '',
+    focus: settings.focus || '', noVideo: noVideo || undefined,
   };
   await store.saveSwing(rec, blob, thumb);
   return rec;
@@ -393,7 +433,7 @@ async function exportDiagnostics() {
     app: 'golf-swing-coach', version: APP_VERSION, created: new Date().toISOString(), ua: navigator.userAgent,
     settings: { hand: settings.hand, model: settings.model, fps: settings.fps, camera: settings.camera },
     pose: pose ? { ...pose.stats } : null,
-    live: L.diag.length ? { ar: L.ar, frames: round(L.diag) } : null,
+    live: L.diag.length ? { ar: L.ar, mime: L.rec ? L.rec.mime : null, events: L.events, frames: round(L.diag) } : null,
     imports: lastScans.map(s => ({ ...s, frames: round(s.frames) })),
   };
   if (!data.live && !data.imports.length) return toast('Nothing recorded yet: use the camera or import a video first.', 4000);
@@ -455,7 +495,8 @@ async function openViewer(id) {
   V.url = URL.createObjectURL(blob);
   vv.src = V.url;
   $('#viewer').classList.remove('hidden');
-  $('#vTitle').textContent = `${viewShort(rec.view)} · ${new Date(rec.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+  $('#vTitle').textContent = `${viewShort(rec.view)} · ${new Date(rec.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${rec.noVideo ? (LG() === 'bg' ? ' · 🦴 само скелет' : ' · 🦴 skeleton only') : ''}`;
+  if (rec.noVideo) $('#vSkel').checked = true;
   $('#vFav').textContent = rec.fav ? '★' : '☆';
   await loaded(vv);
   $('#vStage').style.aspectRatio = `${vv.videoWidth} / ${vv.videoHeight}`;
