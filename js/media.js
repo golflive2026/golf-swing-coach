@@ -73,8 +73,37 @@ function playFrames(v, until, cb) {
 
 // Slow-motion exports can be 2x, 4x or 8x. Try each and keep the one where most swings are found
 // and the real downswing time is believable.
+// Slow-motion speed from the fastest hand movement (it does not depend on where the swing finder
+// puts the top). Real peak hand speed in the downswing is about 13 torso lengths per second
+// (about 7 m/s), checked on 26 of Dimitar's Swing Profile videos.
+export function estimateTs(frames, ar = 1) {
+  const P = [];
+  for (const f of frames) {
+    const L = f.lm; if (!L) continue;
+    if (L[47] < 0.3 && L[50] < 0.3) continue;
+    const sx = (L[33] + L[36]) / 2 * ar, sy = (L[34] + L[37]) / 2, px = (L[69] + L[72]) / 2 * ar, py = (L[70] + L[73]) / 2;
+    P.push({ t: f.t, x: (L[45] + L[48]) / 2 * ar, y: (L[46] + L[49]) / 2, T: Math.hypot(sx - px, sy - py) });
+  }
+  if (P.length < 12) return NaN;
+  const T = P.map(p => p.T).sort((a, b) => a - b)[P.length >> 1];
+  if (!(T > 0.02)) return NaN;
+  const v = [];
+  for (let i = 2; i < P.length; i++) { const dt = P[i].t - P[i - 2].t; if (dt > 0 && dt < 0.2) v.push(Math.hypot(P[i].x - P[i - 2].x, P[i].y - P[i - 2].y) / T / dt); }
+  if (v.length < 6) return NaN;
+  v.sort((a, b) => b - a);
+  const peak = v[Math.min(2, v.length - 1)];
+  return peak > 0.5 ? 13 / peak : NaN;
+}
+
 export function pickTimeScale(frames, ar, prefer = null) {
-  // videos from one import usually share the same slow-motion speed: use it if it fits
+  // 1) speed from the hand speed; the speed used for the golfer's other videos wins when it is close
+  const est = estimateTs(frames, ar);
+  if (Number.isFinite(est)) {
+    const order = [1, 2, 4, 8].sort((a, b) => Math.abs(Math.log(a / est)) - Math.abs(Math.log(b / est)));
+    if (prefer && Math.abs(Math.log(prefer / est)) < 0.75) order.unshift(...order.splice(order.indexOf(prefer), 1));
+    for (const s of order.slice(0, 2)) { const found = findSwings(frames, ar, { ts: s }); if (found.length) return { swings: found, ts: s, err: 0, est }; }
+  }
+  // 2) otherwise: the speed that gives a believable downswing time
   if (prefer) {
     const found = findSwings(frames, ar, { ts: prefer });
     if (found.length) {

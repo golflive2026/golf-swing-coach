@@ -321,9 +321,15 @@ export function initPutting(X) {
       out.push(r);
     }
     X.unbusy();
+    const swings = files.filter((f, i) => out[i] && out[i].swing);
+    if (swings.length && !state.cancelled) {
+      X.toast(LG() === 'bg' ? `${swings.length} видео с пълен замах · внасям ги в Запис` : `${swings.length} full-swing video${swings.length > 1 ? 's' : ''} · importing in Record`, 3500);
+      await X.importSwings(swings);
+      if (swings.length === files.length) return;
+    }
     const t = T(), saved = out.reduce((a, r) => a + r.saved, 0);
     $('#puImportReport').innerHTML = `<div class="card"><b>${X.esc(t.imported(saved, files.length))}</b>
-      ${out.map(r => `<div class="small muted">${X.esc(r.name)}: ${r.error ? 'error: ' + X.esc(r.error) : r.saved ? X.esc(t.found(r.saved, r.view === 'overhead' ? t.viewO : t.viewF, r.ts)) + (r.marker ? ' · ' + t.marker : '') : t.noneFound}</div>`).join('')}
+      ${out.map(r => `<div class="small muted">${X.esc(r.name)}: ${r.swing ? (LG() === 'bg' ? 'пълен замах → раздел Запис' : 'full swing → Record tab') : r.error ? 'error: ' + X.esc(r.error) : r.saved ? X.esc(t.found(r.saved, r.view === 'overhead' ? t.viewO : t.viewF, r.ts)) + (r.marker ? ' · ' + t.marker : '') : t.noneFound}</div>`).join('')}
       ${saved ? '' : `<p class="small muted">${X.esc(t.tsHint)}</p>`}</div>`;
     if (saved) speakSession(true);
   };
@@ -388,10 +394,12 @@ export function initPutting(X) {
         let sum = 0; for (let i = 0; i < g.length; i += 16) sum += g[i];
         if (sum / (g.length / 16) < 8) return; // not decoded yet (black frame)
         const lm = poseOf();
-        const ok = lm && [11, 12, 15, 16, 23, 24].every(i => lm[i * 3 + 2] > 0.6) && Math.abs(lm[33] - lm[36]) > 0.03;
+        // a standing golfer (shoulders + hips seen, from the front or from behind the ball) = body view.
+        // Overhead the camera looks down at the ball and the putter, and sees no standing body.
+        const ok = lm && [11, 12, 23, 24].reduce((a, i) => a + lm[i * 3 + 2], 0) / 4 > 0.5 && Math.abs((lm[34] + lm[37]) / 2 - (lm[70] + lm[73]) / 2) > 0.12;
         votes.n++; if (ok) votes.body++; if (findBall(g, w, h)) votes.ball++;
-        if ((votes.n >= 6 && (votes.body >= votes.n * 0.6 || votes.ball >= votes.n * 0.5)) || votes.n >= 15) {
-          view = votes.body >= votes.n * 0.6 ? 'face-on' : votes.ball >= votes.n * 0.3 ? 'overhead' : P.view;
+        if ((votes.n >= 8 && (votes.body >= votes.n * 0.6 || (votes.ball >= votes.n * 0.6 && votes.body <= votes.n * 0.2))) || votes.n >= 15) {
+          view = votes.body >= votes.n * 0.4 ? 'face-on' : votes.ball >= votes.n * 0.3 ? 'overhead' : P.view;
           v.pause();
         }
       }, { target: 10 });
@@ -418,6 +426,10 @@ export function initPutting(X) {
       r.view = view || P.view;
       r.dbg = { votes, faceFrames: faceFrames.length, streamFrames: stream ? stream.frames.length : 0, ball: !!(stream && (stream.ball || stream.putts.length)), pend: pend.length, fails: stream && stream.fails, log: stream && stream.log, dur, size: [v.videoWidth, v.videoHeight] };
       (window.__puttDbg ||= []).push(r.dbg);
+      // hands above the shoulders = a full swing, not a putt -> the swing importer takes this file
+      const high = faceFrames.filter(f => f.lm[46] < Math.min(f.lm[34], f.lm[37]) && f.lm[49] < Math.min(f.lm[34], f.lm[37])).length;
+      r.dbg.high = high;
+      if (r.view === 'face-on' && high >= 4) { r.swing = true; return r; }
       if (r.view === 'face-on') {
         // slow-motion speed: the one that finds most putts with a believable stroke time (~0.9 s)
         let best = { list: [], ts: 1, err: Infinity };

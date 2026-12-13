@@ -7,7 +7,7 @@ import * as store from './store.js';
 import { drawSkeleton, drawRefs, FAULT_PARTS, nearestFrame } from './draw.js';
 import { speak, stopSpeaking, unlockVoice, configureVoice, voices, hasVoice, rankedVoices, voiceStatus } from './voice.js';
 import { lineChart, barList } from './charts.js';
-import { makeVideo, loaded, grabFrame, toBlob, scanVideo, cutClip, pickTimeScale } from './media.js';
+import { makeVideo, loaded, grabFrame, toBlob, scanVideo, cutClip, pickTimeScale, estimateTs } from './media.js';
 import { initPutting } from './putt-app.js';
 
 const $ = s => document.querySelector(s);
@@ -29,7 +29,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.0';
+const APP_VERSION = '2.0.1';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 const DEFAULTS = { lang: 'en', heightCm: 178, hand: 'R', voiceOn: true, cue: 'short', voiceName: '', rate: 0.95, camera: 'environment', fps: 60, quality: 'med', model: 'lite', focus: '' };
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gsc-settings') || '{}') };
@@ -300,7 +300,9 @@ async function renderLastSwing(rec) {
 const lastScans = []; // pose data from recent imports, for troubleshooting
 $('#fileImport').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
-  if (!files.length) return;
+  if (files.length) importSwingFiles(files);
+};
+async function importSwingFiles(files) {
   unlockVoice();
   if (L.on) stopCamera(true);
   let p;
@@ -309,23 +311,29 @@ $('#fileImport').onchange = async e => {
   const state = { cancelled: false, video: null };
   const cancel = () => { state.cancelled = true; state.video?.pause(); };
   const tsVotes = {};
+  const have = await mySwings();
+  const histTs = typicalTs(have);
   for (let fi = 0; fi < files.length && !state.cancelled; fi++) {
     const label = files.length > 1 ? `Video ${fi + 1} of ${files.length}: ` : '';
-    state.preferTs = +Object.entries(tsVotes).sort((a, b) => b[1] - a[1])[0]?.[0] || null; // most common speed so far
-    const r = await importOne(files[fi], p, label, state, cancel);
+    state.preferTs = +Object.entries(tsVotes).sort((a, b) => b[1] - a[1])[0]?.[0] || histTs; // most common speed so far
+    const f = files[fi];
+    if (f.name && have.some(s => s.fileName === f.name && (s.fileDate == null || s.fileDate === f.lastModified))) {
+      results.push({ name: f.name, saved: 0, found: 0, ts: 1, coverage: 100, dup: true }); continue;
+    }
+    const r = await importOne(f, p, label, state, cancel);
     if (r.found) tsVotes[r.ts] = (tsVotes[r.ts] || 0) + 1;
     results.push(r);
   }
   unbusy();
   const saved = results.reduce((a, r) => a + r.saved, 0), found = results.reduce((a, r) => a + r.found, 0);
-  const missed = results.filter(r => !r.found).length;
+  const missed = results.filter(r => !r.found && !r.dup).length;
   $('#importReport').innerHTML = `<div class="card"><b>Import: ${saved} swing${saved === 1 ? '' : 's'} saved from ${files.length} video${files.length > 1 ? 's' : ''}</b>
-    ${results.map(r => `<div class="small muted">${esc(r.name)}: ${r.error ? 'error: ' + esc(r.error) : r.coverage < 20 ? '<b style="color:var(--bad)">could not see your body in this video</b>' : r.found ? `${r.saved} swing${r.saved === 1 ? '' : 's'}${r.ts > 1 ? ` (slow-mo ${r.ts}×)` : ''}` : 'no swing found'} · tracked ${r.coverage}% of frames</div>`).join('')}
+    ${results.map(r => `<div class="small muted">${esc(r.name)}: ${r.dup ? (LG() === 'bg' ? 'вече е в библиотеката' : 'already in your library') : r.error ? 'error: ' + esc(r.error) : r.coverage < 20 ? '<b style="color:var(--bad)">could not see your body in this video</b>' : r.found ? `${r.saved} swing${r.saved === 1 ? '' : 's'}${r.ts > 1 ? ` (slow-mo ${r.ts}×)` : ''}` : 'no swing found'}${r.dup ? '' : ` · tracked ${r.coverage}% of frames`}</div>`).join('')}
     ${missed ? `<p class="small">Missed some? Tap below and send the file to Claude, so I can tune the detector to your swings.</p><button class="btn small secondary" id="btnDiag2">Send tracking data to Claude</button>` : ''}</div>`;
   $('#btnDiag2')?.addEventListener('click', () => exportDiagnostics());
-  toast(saved ? `Saved ${saved} swing${saved > 1 ? 's' : ''}` : 'No swings found', 3000);
+  toast(saved ? `Saved ${saved} swing${saved > 1 ? 's' : ''}` : results.every(r => r.dup) ? (LG() === 'bg' ? 'Вече са в библиотеката' : 'Already in your library') : 'No swings found', 3000);
   if (saved && !missed) showTab('library');
-};
+}
 
 async function importOne(file, p, label, state, cancel) {
   const r = { name: file.name || 'video', saved: 0, found: 0, ts: 1, coverage: 0 };
@@ -1093,12 +1101,17 @@ $('#prAdd').onclick = () => {
 };
 
 // ---------------- re-analyse saved swings when the engine improves ----------------
-const ENGINE_VERSION = '1.8';
+const ENGINE_VERSION = '1.9';
+// the slow-motion speed of the golfer's imported videos (from hand speed, so one wrong guess cannot spread)
+function typicalTs(recs) {
+  const e = recs.filter(r => r.source === 'import' && r.frames?.length).map(r => estimateTs(r.frames, r.ar)).filter(Number.isFinite).sort((a, b) => a - b);
+  if (e.length < 3) return null;
+  const m = e[e.length >> 1];
+  return [1, 2, 4, 8].sort((a, b) => Math.abs(Math.log(a / m)) - Math.abs(Math.log(b / m)))[0];
+}
 async function reanalyseAll(showToast = false) {
   const all = (await store.listSwings()).filter(r => r.kind !== 'putt');
-  const votes = {};
-  for (const r of all) if (r.source === 'import' && r.ts) votes[r.ts] = (votes[r.ts] || 0) + 1;
-  const prefer = +Object.entries(votes).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
+  const prefer = typicalTs(all);
   let changed = 0;
   for (const r of all) {
     try {
@@ -1118,10 +1131,13 @@ async function reanalyseAll(showToast = false) {
 }
 
 // ---------------- putting ----------------
-putting = initPutting({
-  store, settings, saveSettings, getPose, busy, unbusy, toast, esc, uid, dayKey, scoreClass, shareFileWithTap, APP_VERSION,
-  activeId: () => activeId, me, stopSwingCamera: () => { if (L.on) stopCamera(true); },
-});
+try { // the putting tab must never stop the swing coach from working
+  putting = initPutting({
+    store, settings, saveSettings, getPose, busy, unbusy, toast, esc, uid, dayKey, scoreClass, shareFileWithTap, APP_VERSION,
+    activeId: () => activeId, me, stopSwingCamera: () => { if (L.on) stopCamera(true); },
+    importSwings: files => { showTab('record'); return importSwingFiles(files); },
+  });
+} catch (e) { console.warn('putting tab failed to start', e); putting = null; }
 
 // ---------------- boot ----------------
 if (localStorage.getItem('gsc-engine') !== ENGINE_VERSION) reanalyseAll().catch(() => {});

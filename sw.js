@@ -1,5 +1,5 @@
 // Service worker: offline app shell + cached AI model.
-const VERSION = 'gsc-v11';
+const VERSION = 'gsc-v12';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/engine.js', 'js/faults.js', 'js/live.js', 'js/recorder.js',
   'js/store.js', 'js/draw.js', 'js/voice.js', 'js/charts.js', 'js/media.js', 'js/pose.js', 'js/coachtext.js', 'js/coachtext-faults.js',
   'js/putt-engine.js', 'js/putt-coach.js', 'js/putt-app.js', 'js/live-putt.js', 'js/topdown.js', 'js/marker.js', 'marker.html', 'manifest.webmanifest', 'icons/icon-192.png'];

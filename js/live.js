@@ -66,9 +66,10 @@ export class AutoCapture {
     if (age > this.maxClip) {
       const recentHigh = this.hist.some(p => p.h > this.addrH + 0.6);
       if (!recentHigh && this._still(T)) { // waiting at address or idle: restart the clip to keep it short
+        this.lastCheck = -1; if (this._check(t, true)) return this.state; // but first save a swing that is already in it
         this.armT = t; this.frames = []; this.lastCheck = t; this.addrH = h;
         this.onRearm && this.onRearm(t);
-      } else if (age > this.maxClip * 2) this._cancel(t);
+      } else if (age > this.maxClip * 2) { this.lastCheck = -1; if (!this._check(t, true)) this._cancel(t); }
     }
     return this.state;
   }
@@ -80,7 +81,9 @@ export class AutoCapture {
     if (!sw.length) return false;
     const s = sw[0];
     // wait for the finish (unless the golfer left the frame: then keep what we have)
-    if (!force && (s.finish == null || s.partial.finish || t - this.frames[s.finish].t < 0.8)) return false;
+    // (a finish the camera cannot see counts once the golfer has been back to rest 2 s after impact)
+    const waitFinish = s.finish == null || s.partial.finish ? t - s.times.impact < 2 : t - this.frames[s.finish].t < 0.8;
+    if (!force && waitFinish) return false;
     const frames = this.frames;
     this.state = 'idle'; this.frames = []; this.hist = []; this.cooldownUntil = t + 0.5;
     this._status('saving');
