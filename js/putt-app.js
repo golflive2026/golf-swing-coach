@@ -14,7 +14,10 @@ import { noteCard, noteSpeech, noteLines } from './claudenotes.js';
 import { FrameCapture, frameCaptureSupported } from './framecap.js';
 
 export const PUTT_ENGINE = '1.0';
-const $ = s => document.querySelector(s);
+export const PUTT_APP_VERSION = '2.9.2'; // must match APP_VERSION in app.js and the page
+// a missing element (old page still in the phone's cache) must not stop the putting tab
+const NOEL = document.createElement('div');
+const $ = s => document.querySelector(s) || NOEL;
 const $$ = s => [...document.querySelectorAll(s)];
 const DISTS = [1, 2, 3, 5, 8, 12];
 const secTxt = (v, lang) => lang === 'bg' ? `${v.toFixed(2).replace('.', ',')} с` : `${v.toFixed(2)} s`;
@@ -44,7 +47,7 @@ const PU = {
     tapTarget: 'Tap the target on the screen: the hole, or the far end of an alignment stick laid on the target line.',
     setupHint: z => z ? 'Ball spot ✓ · put the ball on the mat line: I find the line by myself (🪄), or tap 🎯.' : 'Overhead setup: 1) Level the phone (📐). 2) Put the ball on the line of the mat. I find the ball spot and the line by myself. Or tap ⊙ / 🎯.',
     levelOk: a => `Level ✓ ${a.toFixed(1)}°`, levelBad: a => `Tilted ${a.toFixed(1)}° · make the phone flat`, levelNo: 'No tilt sensor here',
-    pill2: { tilt: 'Phone is tilted · make it flat (📐)', outZone: 'Put the ball in the circle' },
+    pill2: { tilt: 'Phone is tilted · make it flat (📐)', outZone: 'Put the ball in the circle', ready: '✅ Ready · putt', putterOk: 'putter ✓ · keep still', putterNo: 'set the putter behind the ball' },
     practice: '🎯 Practice', library: '▤ Putt library', shareVid: '📤 Share video + advice', diag: '📤 Problem or missed putt? Send a putting report to Claude', more: 'Show more',
     f: { all: 'All', 'face-on': '🧍 Face-on', overhead: '⬇️ Overhead', fav: '★ Saved', made: '✓ Holed', miss: '✗ Missed', today: 'Today' },
     libStats: (n, sc, holed, tagged, rh) => `${n} putt${n === 1 ? '' : 's'} · average score ${sc}${tagged ? ` · holed ${holed} of ${tagged} (${Math.round(100 * holed / tagged)}%)` : ''}${rh ? ` · rhythm ${rh}` : ''}`,
@@ -72,7 +75,7 @@ const PU = {
     tapTarget: 'Докоснете целта на екрана: дупката или далечния край на пръчка, поставена по линията към целта.',
     setupHint: z => z ? 'Мястото на топката ✓ · сложете топката на линията на постелката: намирам линията сам (🪄), или натиснете 🎯.' : 'Настройка отгоре: 1) Изравнете телефона (📐). 2) Сложете топката на линията на постелката. Намирам мястото и линията сам. Или натиснете ⊙ / 🎯.',
     levelOk: a => `Ниво ✓ ${a.toFixed(1).replace('.', ',')}°`, levelBad: a => `Наклон ${a.toFixed(1).replace('.', ',')}° · изправете телефона хоризонтално`, levelNo: 'Няма сензор за наклон',
-    pill2: { tilt: 'Телефонът е наклонен · изравнете го (📐)', outZone: 'Сложете топката в кръга' },
+    pill2: { tilt: 'Телефонът е наклонен · изравнете го (📐)', outZone: 'Сложете топката в кръга', ready: '✅ Готово · патвайте', putterOk: 'патер ✓ · застинете', putterNo: 'сложете патера зад топката' },
     practice: '🎯 Тренировка', library: '▤ Библиотека патове', shareVid: '📤 Сподели видео + съвет', diag: '📤 Проблем или пропуснат пат? Изпрати доклад за патването на Claude', more: 'Покажи още',
     f: { all: 'Всички', 'face-on': '🧍 Отпред', overhead: '⬇️ Отгоре', fav: '★ Запазени', made: '✓ Вкарани', miss: '✗ Пропуснати', today: 'Днес' },
     libStats: (n, sc, holed, tagged, rh) => `${n} пата · средна оценка ${sc}${tagged ? ` · вкарани ${holed} от ${tagged} (${Math.round(100 * holed / tagged)}%)` : ''}${rh ? ` · ритъм ${rh}` : ''}`,
@@ -298,6 +301,7 @@ export function initPutting(X) {
   }
   async function startInner() {
     unlockVoice(); X.stopSwingCamera();
+    try { P.audio ||= new (window.AudioContext || window.webkitAudioContext)(); P.audio.resume?.(); } catch {}
     const t = T();
     if (!navigator.mediaDevices?.getUserMedia || pickMime() === null) return X.toast('Camera / recording not available in this browser.');
     try { P.stream = await openStream(); } catch (e) { return X.toast(t.camErr + e.message, 4000); }
@@ -366,7 +370,7 @@ export function initPutting(X) {
               P.autoTarget = { x: (ball.x + L.ux * sgn * D) / w, y: (ball.y + L.uy * sgn * D) / h };
             }
           }
-          applyText();
+          try { applyText(); } catch {}
         },
         onPutt: res => {
           const T0 = res.seg.times;
@@ -396,6 +400,13 @@ export function initPutting(X) {
     const k = video.videoWidth / w, R = b.r * 7, s = 16 / b.r;
     const g = grayOf(P.crop, video, (b.x - R) * k, (b.y - R) * k, 2 * R * k, 2 * R * k);
     return { gray: g, w: P.crop.width, h: P.crop.height, x0: b.x - R, y0: b.y - R, s: P.crop.width / (2 * R) || s };
+  }
+  // a short double beep: "ready, putt now" (the audio is unlocked by the Start camera tap)
+  function beep() {
+    try {
+      const A = P.audio || (P.audio = new (window.AudioContext || window.webkitAudioContext)());
+      for (const [f, d] of [[880, 0], [1320, 0.14]]) { const o = A.createOscillator(), gn = A.createGain(); o.frequency.value = f; gn.gain.setValueAtTime(0.0001, A.currentTime + d); gn.gain.exponentialRampToValueAtTime(0.25, A.currentTime + d + 0.02); gn.gain.exponentialRampToValueAtTime(0.0001, A.currentTime + d + 0.12); o.connect(gn).connect(A.destination); o.start(A.currentTime + d); o.stop(A.currentTime + d + 0.13); }
+    } catch {}
   }
   // ball spot (circle), target line (dashed, through the ball spot or the ball) on the live picture
   function drawSetup(ctx, W, H, ball) {
@@ -450,19 +461,41 @@ export function initPutting(X) {
         P.prevG = g;
         if (st.ball || st.pending || t - (P.moveT || 0) < 1) P.activeT = now;
         const crop = cropOf(cam, st.ball, w);
-        st.push(t, g, crop);
+        try { st.push(t, g, crop); } catch (e) { console.warn('putt stream', e); }
+        const k = ov.width / w, tt = T();
+        // spots that may be the ball, while we wait for them to lie still (dashed, yellow)
+        if (!st.ball) for (const q of st.cands || []) if (q.n >= 2 && !q.miss) {
+          octx.save(); octx.setLineDash([6, 6]); octx.strokeStyle = 'rgba(255,209,102,.9)'; octx.lineWidth = Math.max(2, ov.width / 300);
+          octx.beginPath(); octx.arc(q.x * k, q.y * k, q.r * k * 1.8, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * Math.min(1, q.n / (st.stillLooks || 5))); octx.stroke(); octx.restore();
+        }
         if (st.ball) {
-          const k = ov.width / w; octx.strokeStyle = '#3DDC84'; octx.lineWidth = Math.max(3, ov.width / 300);
-          octx.beginPath(); octx.arc(st.ball.x * k, st.ball.y * k, st.ball.r * k * 1.6, 0, 7); octx.stroke();
+          const b = st.ball, gh = P.gray.height;
+          // the putter at the ball: movement in a ring around the ball (the golfer sets the putter down)
+          if (P.prevG2) {
+            let d = 0, c = 0;
+            for (let j = 0; j < 48; j++) { const a = j / 48 * 2 * Math.PI; for (const rr of [2.5, 4, 6, 8]) { const x = Math.round(b.x + Math.cos(a) * b.r * rr), y = Math.round(b.y + Math.sin(a) * b.r * rr); if (x < 0 || y < 0 || x >= w || y >= gh) continue; c++; if (Math.abs(g[y * w + x] - P.prevG2[y * w + x]) > 25) d++; } }
+            if (c && d / c > 0.04) { P.nearMoveT = t; P.putterT = t; }
+          }
+          const putter = P.putterT && t - P.putterT < 5 && P.ballSince === b.since;
+          if (P.ballSince !== b.since) { P.ballSince = b.since; P.putterT = 0; P.readyFor = null; }
+          // ready: the putter was set down and everything is still, or the ball has been watched quietly for 1.5 s
+          const ready = !st.pending && ((putter && t - (P.nearMoveT || 0) > 0.4) || (t - b.since > 1.5 && t - (P.nearMoveT || 0) > 1.5));
+          octx.strokeStyle = ready ? '#3DDC84' : 'rgba(61,220,132,.7)'; octx.lineWidth = Math.max(3, ov.width / (ready ? 150 : 300));
+          octx.beginPath(); octx.arc(b.x * k, b.y * k, b.r * k * 1.6, 0, 7); octx.stroke();
+          if (ready && P.readyFor !== b.since) { P.readyFor = b.since; beep(); }
           // is the putter marker visible? (checked twice a second while waiting at address)
           if (P.reader && crop && !st.pending && t - P.markerT > 0.5) {
             P.markerT = t;
             const m = P.reader(crop.gray, crop.w, crop.h, { x: crop.w / 2, y: crop.h / 2, half: crop.w / 2 - 1 });
             P.markerSeen = m ? { x: crop.x0 + m.cx / crop.s, y: crop.y0 + m.cy / crop.s, size: m.size / crop.s, t } : (P.markerSeen && t - P.markerSeen.t < 1.2 ? P.markerSeen : null);
-            pill(`${T().pill.ballOk} · ${P.markerSeen ? T().pill.markerOk : T().pill.markerNo}`, P.markerSeen ? 'armed' : '');
+          }
+          if (!st.pending && t - (P.pillT || 0) > 0.25) {
+            P.pillT = t;
+            pill(ready ? `${tt.pill2.ready}${P.markerSeen ? ' · ' + tt.pill.markerOk.split(' ·')[0] : ''}` : `${tt.pill.ballOk} · ${putter ? tt.pill2.putterOk : tt.pill2.putterNo}`, ready ? 'armed' : '');
           }
           if (P.markerSeen) { const ms = P.markerSeen; octx.strokeStyle = '#FFD166'; octx.strokeRect((ms.x - ms.size * 0.7) * k, (ms.y - ms.size * 0.7) * k, ms.size * 1.4 * k, ms.size * 1.4 * k); }
         }
+        P.prevG2 = g;
         if (!P.fc && P.rec.active && t - P.recStart > 20 && !st.pending && t - (P.moveT || 0) > 1.5) enqueue(async () => { const p = await P.rec.start(); P.recStart = p / 1000; });
       }
     }

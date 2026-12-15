@@ -8,7 +8,7 @@ import { drawSkeleton, drawRefs, FAULT_PARTS, nearestFrame } from './draw.js';
 import { speak, stopSpeaking, unlockVoice, configureVoice, voices, hasVoice, rankedVoices, voiceStatus } from './voice.js';
 import { lineChart, barList } from './charts.js';
 import { makeVideo, loaded, grabFrame, toBlob, scanVideo, cutClip, pickTimeScale, estimateTs } from './media.js';
-import { initPutting } from './putt-app.js';
+import { initPutting, PUTT_APP_VERSION } from './putt-app.js';
 import { FrameCapture, frameCaptureSupported } from './framecap.js';
 import { CLUBS, TYPICAL_CARRY, RESULTS, RESULT_TEXT, clubName, toggleResult, shankRisk, shankRiskText, missPatterns, resultStats } from './shotlog.js';
 import { renderShareVideo, drawBar } from './sharevideo.js';
@@ -34,7 +34,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.9.1';
+const APP_VERSION = '2.9.2';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -1633,6 +1633,16 @@ if (localStorage.getItem('gsc-engine') !== ENGINE_VERSION) reanalyseAll().catch(
 renderProfileChip(); saveProfiles();
 applyUI();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+// Self-repair: after an update the phone can mix old and new files (the web server caches for some
+// minutes). If the page and the code are not the same version, clear the caches and load again (once).
+(() => {
+  const pageV = document.querySelector('meta[name="app-version"]')?.content;
+  if (pageV === APP_VERSION && PUTT_APP_VERSION === APP_VERSION) { sessionStorage.removeItem('gsc-heal'); return; }
+  if (sessionStorage.getItem('gsc-heal')) { toast(LG() === 'bg' ? 'Обновяването още не е готово. Затворете приложението и го отворете след 5 минути.' : 'The update is not complete yet. Close the app and open it again in 5 minutes.', 6000); return; }
+  sessionStorage.setItem('gsc-heal', String(Date.now()));
+  const go = () => location.reload();
+  try { (window.caches ? caches.keys().then(ks => Promise.all(ks.filter(k => k !== 'gsc-heavy').map(k => caches.delete(k)))) : Promise.resolve()).finally(go); } catch { go(); }
+})();
 if ('speechSynthesis' in window) speechSynthesis.onvoiceschanged = () => {};
 document.addEventListener('visibilitychange', () => { if (document.hidden && L.on) stopCamera(); if (document.hidden && putting?.isOn()) putting.stop(); });
 window.__gsc = { store, buildSwing, putting: () => putting, openViewer, renderLibrary, showTab, setPose: p => { pose = p; poseModel = settings.model; }, diag: () => lastScans.map(x => ({ name: x.name, n: x.frames.length, ts: x.ts, info: x.info, pose: x.pose })) }; // test/debug hook
