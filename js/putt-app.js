@@ -347,7 +347,7 @@ export function initPutting(X) {
       pill(t.pill.ball);
     }
     restart();
-    P.on = true;
+    P.on = true; P.activeT = null;
     $('#puEmpty').classList.add('hidden'); $('#puCount').classList.remove('hidden'); $('#puCount').textContent = P.session.length;
     $('#puCamBtn').textContent = t.stop; $('#puCamBtn').classList.remove('primary');
     try { P.wake = await navigator.wakeLock?.request('screen'); } catch {}
@@ -386,8 +386,16 @@ export function initPutting(X) {
     const now = performance.now(), t = now / 1000;
     // the screen can refresh faster than the camera: at most ~75 tracked frames a second
     if (now - (P.lastProc || 0) < 1000 / 75) { if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(loop); else requestAnimationFrame(loop); return; }
+    // battery saver: nothing to watch for 4 s (no body / no ball and nothing moving) -> 4 looks a second
+    P.activeT ??= now;
+    const idle = now - P.activeT > 4000 && !(P.cap && P.cap.pending);
+    if (idle && now - (P.lastProc || 0) < 250) { if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(loop); else requestAnimationFrame(loop); return; }
+    if (idle && now - P.activeT > 180000) {
+      stop(true); pill(LG() === 'bg' ? 'Камерата спря: 3 мин без пат (пести батерията)' : 'Camera paused: 3 min with no putt (saves battery)', 'warn');
+      X.toast(LG() === 'bg' ? 'Камерата спря, за да пести батерията.' : 'Camera paused to save battery.', 4000); return;
+    }
     P.lastProc = now;
-    P.fc?.push(t);
+    if (!idle) P.fc?.push(t);
     P.fpsT.push(now); while (P.fpsT.length && now - P.fpsT[0] > 1000) P.fpsT.shift();
     octx.clearRect(0, 0, ov.width, ov.height);
     if (cam.readyState >= 2) {
@@ -395,6 +403,7 @@ export function initPutting(X) {
         const lm = P.pose.detect(cam, now);
         if (lm) drawSkeleton(octx, lm, ov.width, ov.height, { width: Math.max(3, ov.width / 220) });
         P.cap.push(t, lm);
+        if (lm) P.activeT = now;
         // last 30 s of body tracking for the putting report (every 3rd frame)
         if ((P.dk = (P.dk || 0) + 1) % 3 === 0) { P.diag.push({ t: +t.toFixed(3), lm: lm ? lm.map(x => Math.round(x * 1000) / 1000) : null }); while (P.diag.length && t - P.diag[0].t > 30) P.diag.shift(); }
         if (!lm) pill(T().pill.frame, 'warn');
@@ -409,6 +418,7 @@ export function initPutting(X) {
         const g = grayOf(P.gray, cam);
         if (P.prevG) { let d = 0, c = 0; for (let i = 0; i < g.length; i += 7) { d += Math.abs(g[i] - P.prevG[i]) > 25; c++; } if (d / c > 0.004) P.moveT = t; }
         P.prevG = g;
+        if (st.ball || st.pending || t - (P.moveT || 0) < 1) P.activeT = now;
         const crop = cropOf(cam, st.ball, w);
         st.push(t, g, crop);
         if (st.ball) {
@@ -426,7 +436,7 @@ export function initPutting(X) {
         if (!P.fc && P.rec.active && t - P.recStart > 20 && !st.pending && t - (P.moveT || 0) > 1.5) enqueue(async () => { const p = await P.rec.start(); P.recStart = p / 1000; });
       }
     }
-    $('#puInfo').textContent = `${P.fpsT.length} fps${P.levelOn && Number.isFinite(P.tilt) ? ' · 📐 ' + P.tilt.toFixed(1) + '°' : ''}`;
+    $('#puInfo').textContent = idle ? '💤' : `${P.fpsT.length} fps${P.levelOn && Number.isFinite(P.tilt) ? ' · 📐 ' + P.tilt.toFixed(1) + '°' : ''}`;
     if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(loop); else requestAnimationFrame(loop);
   }
   function stop(silent = false) {
@@ -675,7 +685,9 @@ export function initPutting(X) {
     speak(parts.join(' '), { force: true });
   }
   // ---------- putt library (its own page in the Putting tab) ----------
-  P.page = 'practice'; P.filter = 'all'; P.limit = 40;
+  P.page = 'practice'; P.filter = 'all'; P.limit = 40; P.lastSeen = localStorage.getItem('gsc-last-putt') || null;
+  // every putt keeps a number: 1 = the first one saved
+  const puttNumbers = all => { const m = new Map(); [...all].sort((a, b) => a.createdAt - b.createdAt).forEach((r, i) => m.set(r.id, i + 1)); return m; };
   function showPage(pg) {
     P.page = pg;
     $$('#puSeg button').forEach(b => b.classList.toggle('active', b.dataset.p === pg));
@@ -698,6 +710,8 @@ export function initPutting(X) {
     $('#puFilters').innerHTML = Object.keys(FILTERS).map(k => `<button class="chip ${P.filter === k ? 'active' : ''}" data-f="${k}">${t.f[k]} <span class="muted small">${every.filter(FILTERS[k]).length}</span></button>`).join('');
     $$('#puFilters .chip').forEach(c => c.onclick = () => { P.filter = c.dataset.f; P.limit = 40; renderList(); });
     const list = every.filter(FILTERS[P.filter] || FILTERS.all);
+    const nums = puttNumbers(every); for (const r of every) r.num = nums.get(r.id);
+    P.order = list.map(r => r.id);
     if (!every.length) { $('#puLibStats').innerHTML = ''; $('#puList').innerHTML = `<div class="card muted">${t.noPutts}</div>`; $('#puMore').classList.add('hidden'); return; }
     const tagged = list.filter(r => r.result && r.result.length), holed = tagged.filter(r => r.result.includes('made')).length;
     const sc = list.length ? Math.round(list.reduce((a, r) => a + (r.score || 0), 0) / list.length) : 0;
@@ -706,12 +720,13 @@ export function initPutting(X) {
     if (!list.length) { $('#puList').innerHTML = `<div class="card muted">${t.noMatch}</div>`; $('#puMore').classList.add('hidden'); return; }
     const shown = list.slice(0, P.limit);
     $('#puMore').classList.toggle('hidden', list.length <= P.limit);
-    $('#puList').innerHTML = shown.map(r => `<div class="putt-row" data-id="${r.id}"><img data-th="${r.id}" alt="">
-      <div><div><span class="score ${X.scoreClass(r.score)}" style="position:static">${r.score}</span> <b>${r.distance ? mTxt(r.distance, LG()) : ''}</b> ${r.result && r.result.length ? r.result.map(k => t.res[k]).join(' ') : ''} ${r.fav ? '★' : ''}</div>
+    $('#puList').innerHTML = shown.map(r => `<div class="putt-row${r.id === P.lastSeen ? ' last-seen' : ''}" data-id="${r.id}"><img data-th="${r.id}" alt="">
+      <div><div><span class="num">#${r.num}</span> <span class="score ${X.scoreClass(r.score)}" style="position:static">${r.score}</span> <b>${r.distance ? mTxt(r.distance, LG()) : ''}</b> ${r.result && r.result.length ? r.result.map(k => t.res[k]).join(' ') : ''} ${r.fav ? '★' : ''}</div>
       <div class="small muted">${X.esc(puttLine(r))}</div>
       <div class="tag">${r.view === 'overhead' ? t.viewO : t.viewF}${r.source === 'import' ? ' · import' : ''} · ${new Date(r.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${r.sentAt ? ' · ✓ Claude' : ''}</div></div>
       <span>${r.faults[0] ? '⚠︎' : '✓'}</span></div>`).join('');
     $$('#puList .putt-row').forEach(el => el.onclick = () => openViewer(el.dataset.id));
+    const ls = P.lastSeen && $(`#puList .putt-row[data-id="${P.lastSeen}"]`); if (ls && P.scrollBack) { P.scrollBack = false; ls.scrollIntoView({ block: 'center' }); }
     for (const img of $$('#puList img[data-th]')) { const b = await X.store.getThumb(img.dataset.th); if (b) img.src = URL.createObjectURL(b); }
   }
 
@@ -833,20 +848,42 @@ export function initPutting(X) {
   const pv = $('#pvVideo'), pc = $('#pvOverlay'), pctx = pc.getContext('2d');
   const VW = { rec: null, url: null, raf: 0, speed: 0.5 };
   const nearest = (fr, t) => { let lo = 0, hi = fr.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (fr[m].t < t) lo = m + 1; else hi = m; } return lo > 0 && Math.abs(fr[lo - 1].t - t) < Math.abs(fr[lo].t - t) ? lo - 1 : lo; };
+  function updateNav() {
+    const order = P.order && P.order.includes(VW.rec.id) ? P.order : [VW.rec.id], i = order.indexOf(VW.rec.id);
+    $('#pvNavTxt').textContent = `#${VW.rec.num ?? '?'} · ${i + 1} ${LG() === 'bg' ? 'от' : 'of'} ${order.length}`;
+    $('#pvPrevP').disabled = i <= 0; $('#pvNextP').disabled = i >= order.length - 1;
+    VW.order = order; VW.idx = i;
+  }
+  const stepViewer = async d => { const id = VW.order && VW.order[VW.idx + d]; if (!id) return; stopSpeaking(); pv.pause(); $('#pvPlay').textContent = T().play; await openViewer(id); $('#pviewer .sheet-body').scrollTop = 0; };
+  $('#pvPrevP').onclick = () => stepViewer(-1);
+  $('#pvNextP').onclick = () => stepViewer(1);
   async function openViewer(id) {
     const rec = await X.store.getSwing(id), blob = await X.store.getVideo(id);
     if (!rec || !blob) return X.toast('Putt not found');
     fixOld(rec);
+    if (rec.num == null || !(P.order || []).includes(id)) {
+      const every = await myPutts(); rec.num = puttNumbers(every).get(id);
+      if (!(P.order || []).includes(id)) P.order = every.map(r => r.id);
+    }
+    P.lastSeen = id; localStorage.setItem('gsc-last-putt', id); VW.dirty = (VW.dirty || 0) + 1;
     VW.rec = rec; if (VW.url) URL.revokeObjectURL(VW.url); VW.url = URL.createObjectURL(blob); pv.src = VW.url;
     $('#pviewer').classList.remove('hidden');
-    $('#pvTitle').textContent = `${T().putt} · ${rec.view === 'overhead' ? T().viewO : T().viewF} · ${new Date(rec.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+    updateNav();
+    $('#pvTitle').textContent = `#${rec.num ?? ''} · ${T().putt} · ${rec.view === 'overhead' ? T().viewO : T().viewF} · ${new Date(rec.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
     $('#pvFav').textContent = rec.fav ? '★' : '☆';
     await loaded(pv);
     $('#pvStage').style.aspectRatio = `${pv.videoWidth} / ${pv.videoHeight}`;
     pc.width = pv.videoWidth; pc.height = pv.videoHeight;
     pv.currentTime = rec.start || 0; pv.playbackRate = VW.speed;
     renderInfo();
-    cancelAnimationFrame(VW.raf); const d = () => { draw(); VW.raf = requestAnimationFrame(d); }; d();
+    // redraw only when something changes (saves battery while paused)
+    cancelAnimationFrame(VW.raf); clearTimeout(VW.idleT); let lastKey = '';
+    const d = () => {
+      const key = `${pv.currentTime}|${pv.paused}|${VW.dirty}`;
+      if (key !== lastKey || !pv.paused) { lastKey = key; draw(); }
+      if (pv.paused) VW.idleT = setTimeout(() => { VW.raf = requestAnimationFrame(d); }, 120); else VW.raf = requestAnimationFrame(d);
+    };
+    d();
   }
   // skeleton / putter and ball lines for time t (viewer and shared video)
   function drawPuttOverlay(ctx, rec, t, w, h, lines) {
@@ -901,7 +938,8 @@ export function initPutting(X) {
   $('#pvNext').onclick = () => seekTo(pv.currentTime + 1 / 30);
   $('#pvScrub').oninput = e => { const r = VW.rec; if (r) seekTo((r.start || 0) + (+e.target.value / 1000) * (endT(r) - (r.start || 0))); };
   $$('#pvSpeeds .chip[data-s]').forEach(c => c.onclick = () => { VW.speed = +c.dataset.s; pv.playbackRate = VW.speed; $$('#pvSpeeds .chip[data-s]').forEach(x => x.classList.toggle('active', x === c)); });
-  $('#pvClose').onclick = () => { stopSpeaking(); pv.pause(); cancelAnimationFrame(VW.raf); $('#pviewer').classList.add('hidden'); renderList(); };
+  ['input', 'change', 'click'].forEach(ev => $('#pviewer').addEventListener(ev, () => { VW.dirty = (VW.dirty || 0) + 1; }, { passive: true }));
+  $('#pvClose').onclick = () => { stopSpeaking(); pv.pause(); cancelAnimationFrame(VW.raf); clearTimeout(VW.idleT); P.scrollBack = true; $('#pviewer').classList.add('hidden'); renderList(); };
   $('#pvShareVid').onclick = () => { pv.pause(); sharePuttVideo(VW.rec); };
   $('#pvFav').onclick = async () => { VW.rec.fav = !VW.rec.fav; await X.store.updateSwing(VW.rec); $('#pvFav').textContent = VW.rec.fav ? '★' : '☆'; };
   $('#pvDelete').onclick = async () => {

@@ -32,7 +32,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.6';
+const APP_VERSION = '2.6.1';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -201,7 +201,7 @@ async function startCameraInner() {
       else if (st === 'frame') setPill('Step into the frame');
     },
   });
-  L.on = true; L.count = 0; L.sessionSwings = []; $('#liveReport').innerHTML = '';
+  L.on = true; L.count = 0; L.sessionSwings = []; L.lastBodyT = null; $('#liveReport').innerHTML = '';
   $('#stageEmpty').classList.add('hidden'); $('#swingCounter').classList.remove('hidden'); $('#swingCounter').textContent = '0';
   $('#btnCam').textContent = ui('stop'); $('#btnCam').classList.remove('primary');
   setPill('Step into frame: head to feet');
@@ -237,6 +237,9 @@ function stopCamera(silent = false) {
   }
 }
 
+// the app goes to the background (another app, screen locked): stop the camera, it only uses battery
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (L.on) stopCamera(true); putting?.stop?.(); } });
+
 $('#btnFlip').onclick = async () => {
   settings.camera = settings.camera === 'user' ? 'environment' : 'user'; saveSettings();
   toast(settings.camera === 'user' ? 'Front camera' : 'Back camera');
@@ -249,9 +252,20 @@ function loop() {
   // (Not by the frame's media time: on iPhone a live camera keeps the same media time.)
   const now = performance.now();
   if (now - L.lastProc < 1000 / 75) { if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(loop); else requestAnimationFrame(loop); return; }
+  // battery saver: nobody in the picture for 4 s -> look only 4 times a second, keep no video frames.
+  // The first frame that shows a body brings back the full rate (you need ~1 s still at address anyway).
+  L.lastBodyT ??= now;
+  const idle = now - L.lastBodyT > 4000 && L.cap.state !== 'rec';
+  if (idle && now - L.lastProc < 250) { if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(loop); else requestAnimationFrame(loop); return; }
+  if (idle && now - L.lastBodyT > 180000) { // 3 minutes with nobody: stop the camera
+    stopCamera(true); setPill(LG() === 'bg' ? 'Камерата спря: 3 мин без никого (пести батерията)' : 'Camera paused: 3 min with nobody (saves battery)', 'warn');
+    toast(LG() === 'bg' ? 'Камерата спря, за да пести батерията. Натиснете „Пусни камерата“.' : 'Camera paused to save battery. Tap Start camera.', 5000);
+    return;
+  }
   L.lastProc = now;
   let lm = null;
   if (cam.readyState >= 2) lm = pose.detect(cam, now);
+  if (lm) L.lastBodyT = now;
   const t = now / 1000;
   // tracking rate shown on screen (helps when the phone is too slow)
   L.fpsT.push(now); while (L.fpsT.length && now - L.fpsT[0] > 1000) L.fpsT.shift();
@@ -263,9 +277,9 @@ function loop() {
     framingCheck(feet && head, say(LG(), feet ? 'head' : 'feet'));
   } else framingCheck(false, say(LG(), 'nobody'));
   L.cap.push(t, lm);
-  if (L.fc) L.fc.push(t);
+  if (L.fc && !idle) L.fc.push(t);
   L.diag.push({ t, lm }); while (L.diag.length && t - L.diag[0].t > 60) L.diag.shift();
-  $('#trackInfo').textContent = `AI ${L.fpsT.length} fps${L.fpsT.length < 12 ? ' · slow: try Fast model' : ''}`;
+  $('#trackInfo').textContent = idle ? (LG() === 'bg' ? '💤 пести батерията · влезте в кадъра' : '💤 battery saver · step into the picture') : `AI ${L.fpsT.length} fps${L.fpsT.length < 12 ? ' · slow: try Fast model' : ''}`;
   if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(loop); else requestAnimationFrame(loop);
 }
 
@@ -519,9 +533,15 @@ async function thumbUrl(id) {
   const b = await store.getThumb(id); const u = b ? URL.createObjectURL(b) : '';
   thumbUrls.set(id, u); return u;
 }
+// every swing keeps a number: 1 = the first one saved (it does not change when you filter)
+const swingNumbers = all => { const m = new Map(); [...all].sort((a, b) => a.createdAt - b.createdAt).forEach((s, i) => m.set(s.id, i + 1)); return m; };
+let libOrder = [], lastSeen = localStorage.getItem('gsc-last-swing') || null;
 async function renderLibrary() {
   const all = await mySwings();
   const list = all.filter(s => libFilter === 'all' || (libFilter === 'fav' ? s.fav : s.view === libFilter));
+  const nums = swingNumbers(all);
+  for (const s of all) s.num = nums.get(s.id);
+  libOrder = list.map(s => s.id);
   const size = all.reduce((a, s) => a + (s.size || 0), 0);
   $('#libStats').textContent = `${all.length} swings · ${fmtBytes(size)}`;
   const fresh = all.filter(s => !s.sentAt).length, bgl = LG() === 'bg';
@@ -537,15 +557,16 @@ async function renderLibrary() {
     html += `<div class="day-head"><span>${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · ${ss.length} swings</span><span>avg ${avg}</span></div><div class="grid">`;
     for (const s of ss) {
       const top = s.faults[0] && FT(s.faults[0].id);
-      html += `<div class="sw-card" data-id="${s.id}"><img data-thumb="${s.id}" alt="">
+      html += `<div class="sw-card${s.id === lastSeen ? ' last-seen' : ''}" data-id="${s.id}"><img data-thumb="${s.id}" alt="">
         <span class="score ${scoreClass(s.score)}">${scoreTxt(s.score)}</span><span class="tag">${viewShort(s.view)}${s.partial ? ' · PART' : ''}${s.club ? ' · ' + esc(s.club) : ''}${s.result && s.result.length ? ' · ' + s.result.map(k => (RESULT_TEXT[LG()] || RESULT_TEXT.en)[k]).join(' ') : ''}</span>${s.fav ? '<span class="fav-star">★</span>' : ''}
-        <div class="meta"><b>${top ? esc(top.title) : s.partial && s.partial.address === true ? 'Partial swing' : 'Solid swing'}</b>
+        <div class="meta"><b><span class="num">#${s.num}</span>${top ? esc(top.title) : s.partial && s.partial.address === true ? 'Partial swing' : 'Solid swing'}</b>
         <span class="muted">${new Date(s.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · tempo ${s.metrics.tempo?.toFixed(1) ?? '–'}:1</span></div></div>`;
     }
     html += '</div>';
   }
   $('#libList').innerHTML = html;
   $$('#libList .sw-card').forEach(c => c.onclick = () => openViewer(c.dataset.id));
+  const ls = lastSeen && $(`#libList .sw-card[data-id="${lastSeen}"]`); if (ls && V.scrollBack) { V.scrollBack = false; ls.scrollIntoView({ block: 'center' }); }
   for (const img of $$('#libList img[data-thumb]')) thumbUrl(img.dataset.thumb).then(u => { if (u) img.src = u; });
 }
 
@@ -553,15 +574,30 @@ async function renderLibrary() {
 const vv = $('#vVideo'), vc = $('#vOverlay'), vctx = vc.getContext('2d');
 const V = { rec: null, url: null, raf: 0, fault: null, speed: 0.25 };
 
+function updateNav() {
+  const order = libOrder.length && libOrder.includes(V.rec.id) ? libOrder : [V.rec.id], i = order.indexOf(V.rec.id), bg = LG() === 'bg';
+  $('#vNavTxt').textContent = `#${V.rec.num ?? '?'} · ${i + 1} ${bg ? 'от' : 'of'} ${order.length}`;
+  $('#vPrevSw').disabled = i <= 0; $('#vNextSw').disabled = i >= order.length - 1;
+  V.order = order; V.idx = i;
+}
+const stepViewer = async d => { if (!V.rec || !V.order) return; const id = V.order[V.idx + d]; if (!id) return; stopWalk(); vv.pause(); $('#vPlay').textContent = ui('play'); await openViewer(id); $('#viewer .sheet-body').scrollTop = 0; };
+$('#vPrevSw').onclick = () => stepViewer(-1);
+$('#vNextSw').onclick = () => stepViewer(1);
 async function openViewer(id) {
   const rec = await store.getSwing(id); const blob = await store.getVideo(id);
   if (!rec || !blob) return toast('Swing not found');
-  V.rec = rec; V.fault = null;
+  if (rec.num == null || !libOrder.includes(id)) {
+    const all = await mySwings(); rec.num = swingNumbers(all).get(rec.id);
+    if (!libOrder.includes(id)) libOrder = all.map(s => s.id); // opened from Record / Coach: step through all swings
+  }
+  V.rec = rec; V.fault = null; V.dirty = (V.dirty || 0) + 1;
+  lastSeen = id; localStorage.setItem('gsc-last-swing', id);
   if (V.url) URL.revokeObjectURL(V.url);
   V.url = URL.createObjectURL(blob);
   vv.src = V.url;
   $('#viewer').classList.remove('hidden');
-  $('#vTitle').textContent = `${viewShort(rec.view)} · ${new Date(rec.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${rec.noVideo ? (LG() === 'bg' ? ' · 🦴 само скелет' : ' · 🦴 skeleton only') : ''}`;
+  updateNav();
+  $('#vTitle').textContent = `#${rec.num ?? ''} · ${viewShort(rec.view)} · ${new Date(rec.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${rec.noVideo ? (LG() === 'bg' ? ' · 🦴 само скелет' : ' · 🦴 skeleton only') : ''}`;
   if (rec.noVideo) $('#vSkel').checked = true;
   $('#vFav').textContent = rec.fav ? '★' : '☆';
   await loaded(vv);
@@ -575,10 +611,19 @@ async function openViewer(id) {
   vv.currentTime = rec.start || 0;
   vv.playbackRate = V.speed;
   renderViewerInfo();
-  cancelAnimationFrame(V.raf);
-  const draw = () => { drawViewer(); V.raf = requestAnimationFrame(draw); };
+  cancelAnimationFrame(V.raf); clearTimeout(V.idleT);
+  // redraw only when something changes (saves battery while the video is paused)
+  let lastKey = '';
+  const draw = () => {
+    const key = `${vv.currentTime}|${vv.paused}|${V.dirty}|${C.rec ? v2.currentTime : ''}`;
+    if (key !== lastKey || !vv.paused) { lastKey = key; drawViewer(); }
+    if (vv.paused && key === lastKey) V.idleT = setTimeout(() => { V.raf = requestAnimationFrame(draw); }, 120);
+    else V.raf = requestAnimationFrame(draw);
+  };
   draw();
 }
+// any tap or toggle in the viewer may change what is drawn
+['input', 'change', 'click', 'pointermove'].forEach(ev => $('#viewer').addEventListener(ev, () => { V.dirty = (V.dirty || 0) + 1; }, { passive: true }));
 
 function seekTo(t) { vv.pause(); v2.pause(); $('#vPlay').textContent = ui('play'); vv.currentTime = Math.max(0, t); }
 
@@ -845,7 +890,7 @@ async function coachWalk() {
 }
 function stopWalk() { W.on = false; W.token++; stopSpeaking(); caption(''); try { vv.pause(); vv.playbackRate = V.speed; } catch {} if ($('#vWalk')) $('#vWalk').textContent = `🎙 ${LG() === 'bg' ? 'Обясни ми замаха с глас' : 'Coach me through this swing'}`; }
 
-$('#vClose').onclick = () => { stopWalk(); closeCompare(); setDrawMode(null); cancelAnimationFrame(V.raf); vv.pause(); vv.removeAttribute('src'); vv.load(); if (V.url) URL.revokeObjectURL(V.url); V.rec = null; $('#viewer').classList.add('hidden'); stopSpeaking(); };
+$('#vClose').onclick = () => { stopWalk(); closeCompare(); setDrawMode(null); cancelAnimationFrame(V.raf); clearTimeout(V.idleT); V.scrollBack = true; if ($('#tab-library').classList.contains('active')) setTimeout(() => renderLibrary(), 0); vv.pause(); vv.removeAttribute('src'); vv.load(); if (V.url) URL.revokeObjectURL(V.url); V.rec = null; $('#viewer').classList.add('hidden'); stopSpeaking(); };
 $('#vPlay').onclick = () => {
   if (vv.paused) { vv.playbackRate = V.speed; vv.play(); if (C.rec) { v2.playbackRate = V.speed; v2.play().catch(() => {}); } $('#vPlay').textContent = ui('pause'); }
   else { vv.pause(); v2.pause(); $('#vPlay').textContent = ui('play'); }
