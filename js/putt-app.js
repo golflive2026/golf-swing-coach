@@ -14,7 +14,7 @@ import { noteCard, noteSpeech, noteLines } from './claudenotes.js';
 import { FrameCapture, frameCaptureSupported } from './framecap.js';
 
 export const PUTT_ENGINE = '1.0';
-export const PUTT_APP_VERSION = '2.9.2'; // must match APP_VERSION in app.js and the page
+export const PUTT_APP_VERSION = '2.9.3'; // must match APP_VERSION in app.js and the page
 // a missing element (old page still in the phone's cache) must not stop the putting tab
 const NOEL = document.createElement('div');
 const $ = s => document.querySelector(s) || NOEL;
@@ -251,6 +251,14 @@ export function initPutting(X) {
   $('#puTimeMinus').onclick = () => stepTime(-0.05); $('#puTimePlus').onclick = () => stepTime(0.05);
 
   // ---------- build + save ----------
+  // how much to trust the numbers of an overhead putt: frames per second on the stroke, how often the
+  // putter head and the rolling ball were seen, and how big the ball is in the picture
+  function puttQuality(res) {
+    const h = res.head || [], n = h.length, span = n > 1 ? h[n - 1].t - h[0].t : 0;
+    const fps = span > 0 ? (n - 1) / span * (res.ts || 1) : 0, balls = (res.ballTrack || []).length, rpx = res.r || 0;
+    const level = fps >= 45 && balls >= 3 && rpx >= 5 ? 'high' : fps >= 25 && balls >= 2 && rpx >= 3.5 ? 'medium' : 'low';
+    return { level, fps: Math.round(fps), balls, rpx: +rpx.toFixed(1) };
+  }
   function finishRec(rec) {
     rec.faults = detectPuttFaults(rec.metrics);
     rec.score = puttScore(rec.faults);
@@ -277,7 +285,7 @@ export function initPutting(X) {
     const rec = finishRec({ id: X.uid(), kind: 'putt', createdAt: Date.now(), day: X.dayKey(), source, view: 'overhead', ar, ts: res.ts || 1, hand: S.hand, profileId: X.activeId(),
       seg: { times }, metrics: res.metrics, start: Math.max(0, times.address - 0.6 * (res.ts || 1)), distance: +S.puttDist, result: [], stimp: +S.stimp,
       track: { ball: res.ball, axis: res.axis, right: res.right, head: res.head.map(p => ({ ...p, t: sh(p.t) })), ballTrack: res.ballTrack.map(p => ({ ...p, t: sh(p.t) })), marker: res.marker || null, target },
-      mime: blob.type, size: blob.size, fileName, fileDate, importV, engine: PUTT_ENGINE });
+      mime: blob.type, size: blob.size, fileName, fileDate, importV, engine: PUTT_ENGINE, quality: puttQuality(res) });
     await X.store.saveSwing(rec, blob, thumb || await thumbOf(blob, times.impact));
     return rec;
   }
@@ -355,10 +363,14 @@ export function initPutting(X) {
       const z = S.puttSetup.zone;
       P.cap = new OverheadStream({ w, h, ts: 1, hand: S.hand, stimp: +S.stimp, maxFrames: 420, reader: P.reader, roi: z ? { x: z.x * w, y: z.y * h, r: 0.22 * w } : null,
         stillLooks: 12, rollLooks: 4,
+        // a putt only after the putter was set at the ball and the golfer was still ("ready")
+        canRoll: () => P.readyFor != null && P.cap && P.cap.ball && P.readyFor === P.cap.ball.since,
         onBall: (ball, gray) => {
           pill(t.pill.ballOk, 'armed');
           // the ball spot and the mat's printed line, found by themselves (a tap still wins)
-          if (!S.puttSetup.zone && !P.autoZone) { P.autoZone = { x: ball.x / w, y: ball.y / h }; P.cap.roi = { x: ball.x, y: ball.y, r: 0.3 * w }; }
+          // the ball spot follows where you put the ball (a spot you tapped yourself is kept)
+          if (!S.puttSetup.zone) { P.autoZone = { x: ball.x / w, y: ball.y / h }; P.cap.roi = { x: ball.x, y: ball.y, r: 0.3 * w }; }
+          else if (Math.hypot(ball.x / w - S.puttSetup.zone.x, (ball.y - S.puttSetup.zone.y * h) / w) > 0.22) { S.puttSetup.zone = { x: ball.x / w, y: ball.y / h }; X.saveSettings(); P.cap.roi = { x: ball.x, y: ball.y, r: 0.22 * w }; }
           if (!S.puttSetup.target && S.puttSetup.auto !== false) {
             const L = findMatLine(gray, w, h, ball);
             // only a clear printed line that runs under (or right next to) the ball
@@ -476,10 +488,16 @@ export function initPutting(X) {
             for (let j = 0; j < 48; j++) { const a = j / 48 * 2 * Math.PI; for (const rr of [2.5, 4, 6, 8]) { const x = Math.round(b.x + Math.cos(a) * b.r * rr), y = Math.round(b.y + Math.sin(a) * b.r * rr); if (x < 0 || y < 0 || x >= w || y >= gh) continue; c++; if (Math.abs(g[y * w + x] - P.prevG2[y * w + x]) > 25) d++; } }
             if (c && d / c > 0.04) { P.nearMoveT = t; P.putterT = t; }
           }
-          const putter = P.putterT && t - P.putterT < 5 && P.ballSince === b.since;
-          if (P.ballSince !== b.since) { P.ballSince = b.since; P.putterT = 0; P.readyFor = null; }
-          // ready: the putter was set down and everything is still, or the ball has been watched quietly for 1.5 s
-          const ready = !st.pending && ((putter && t - (P.nearMoveT || 0) > 0.4) || (t - b.since > 1.5 && t - (P.nearMoveT || 0) > 1.5));
+          const ring = (gg, a0) => { let d = 0, c = 0; for (let j = 0; j < 48; j++) { const a = j / 48 * 2 * Math.PI; for (const rr of [2.5, 4, 6]) { const x = Math.round(b.x + Math.cos(a) * b.r * rr), y = Math.round(b.y + Math.sin(a) * b.r * rr); if (x < 0 || y < 0 || x >= w || y >= gh) continue; c++; if (Math.abs(gg[y * w + x] - a0[y * w + x]) > 30) d++; } } return c ? d / c : 0; };
+          if (P.ballSince !== b.since) {
+            P.ballSince = b.since; P.putterT = 0; P.readyFor = null;
+            // the putter may already have been set before the ball was confirmed: compare with ~3 s ago
+            const old = (st.frames || []).find(f => f.t >= t - 3.5 && f.t <= t - 2);
+            if (old && ring(g, old.gray) > 0.12) P.putterT = t;
+          }
+          const putter = !!P.putterT; // stays for this ball
+          // ready = the putter is at the ball and everything is still
+          const ready = !st.pending && putter && t - (P.nearMoveT || 0) > 0.4;
           octx.strokeStyle = ready ? '#3DDC84' : 'rgba(61,220,132,.7)'; octx.lineWidth = Math.max(3, ov.width / (ready ? 150 : 300));
           octx.beginPath(); octx.arc(b.x * k, b.y * k, b.r * k * 1.6, 0, 7); octx.stroke();
           if (ready && P.readyFor !== b.since) { P.readyFor = b.since; beep(); }
@@ -842,7 +860,8 @@ export function initPutting(X) {
       live: { on: P.on, view: P.view, events: P.events, session: P.session.length, frameCapture: !!P.fc, ar: P.ar,
         fps: P.fpsT.length, frames: P.diag, upright: P.diag.filter(f => isUprightBody(f.lm)).length,
         overhead: P.cap && P.cap.log ? { log: P.cap.log.slice(-60), fails: (P.cap.fails || []).slice(-20), ball: P.cap.ball } : null },
-      library: { putts: every.length, faceOn: every.filter(r => r.view === 'face-on').length, overhead: every.filter(r => r.view === 'overhead').length },
+      library: { putts: every.length, faceOn: every.filter(r => r.view === 'face-on').length, overhead: every.filter(r => r.view === 'overhead').length,
+        recent: every.slice(0, 12).map(r => ({ at: r.createdAt, source: r.source, view: r.view, ts: r.ts, quality: r.quality || null, result: r.result, metrics: r.metrics, times: r.seg && r.seg.times })) },
       errors: X.errors ? X.errors() : [], screen: { w: innerWidth, h: innerHeight, standalone: !!navigator.standalone } };
     const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
     const file = new File([blob], `putt-report-${X.dayKey()}.json`, { type: 'application/json' });
@@ -1043,7 +1062,8 @@ export function initPutting(X) {
     $$('#pvPositions .chip').forEach(c => c.onclick = () => { seekTo(rec.seg.times[c.dataset.k]); $$('#pvPositions .chip').forEach(x => x.classList.toggle('active', x === c)); });
     const cs = puttSummary(rec, u);
     $('#pvCoach').innerHTML = `<div class="card coach-card"><div class="cc-row"><span class="cc-score ${X.scoreClass(rec.score)}">${rec.score}</span>
-      <div class="cc-meta"><b>${t.score}</b><span class="muted small">${bg ? 'Ритъм' : 'Rhythm'} ${Number.isFinite(m.rhythm) ? fmtPutt('rhythm', m.rhythm, u) : '–'} · ${t.rhythmGood}</span></div></div>
+      <div class="cc-meta"><b>${t.score}</b><span class="muted small">${bg ? 'Ритъм' : 'Rhythm'} ${Number.isFinite(m.rhythm) ? fmtPutt('rhythm', m.rhythm, u) : '–'} · ${t.rhythmGood}</span>
+      ${rec.quality ? `<span class="small">${bg ? 'Точност на измерването' : 'Measurement accuracy'}: <b>${{ high: bg ? 'висока' : 'high', medium: bg ? 'средна' : 'medium', low: bg ? 'ниска' : 'low' }[rec.quality.level]}</b> <span class="muted">(${rec.quality.fps} ${bg ? 'кадъра/с' : 'fps'} · ${bg ? 'топката видяна' : 'ball seen'} ${rec.quality.balls}×)</span></span>` : ''}</div></div>
       ${cs.good.length ? `<div class="cc-good">${cs.good.map(g => `<div>✅ ${X.esc(g)}</div>`).join('')}</div>` : ''}
       ${cs.fix ? `<div class="cc-fix"><div class="cc-k">${t.fixFirst}</div><b>${X.esc(cs.fix.title)}</b><div class="small">${X.esc(cs.fix.line)}</div><div class="fault-cue">“${X.esc(cs.fix.cue)}”</div></div>` : `<div class="cc-good">👏 ${X.esc(t.noFault)}</div>`}
       <button class="btn primary wide" id="pvWalk">${t.coachMe}</button></div>`;

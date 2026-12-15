@@ -402,8 +402,8 @@ export function pickOverheadTs(videoTotal, prefer = null) {
 const medDiff = (a, b) => { const d = new Array(a.length); for (let i = 0; i < a.length; i++) d[i] = Math.abs(a[i] - b[i]); d.sort((x, y) => x - y); return d[d.length >> 1]; };
 
 export class OverheadStream {
-  constructor({ w, h, ts = null, preferTs = null, hand = 'R', stimp = 10, maxFrames = 600, reader = null, onPutt = null, onBall = null, alts = false, roi = null, stillLooks = 5, rollLooks = 1 }) {
-    Object.assign(this, { w, h, fixedTs: ts, preferTs, hand, stimp, maxFrames, reader, onPutt, onBall, alts, roi, stillLooks, rollLooks });
+  constructor({ w, h, ts = null, preferTs = null, hand = 'R', stimp = 10, maxFrames = 600, reader = null, onPutt = null, onBall = null, alts = false, roi = null, stillLooks = 5, rollLooks = 1, canRoll = null }) {
+    Object.assign(this, { w, h, fixedTs: ts, preferTs, hand, stimp, maxFrames, reader, onPutt, onBall, alts, roi, stillLooks, rollLooks, canRoll, roiMiss: 0 });
     this.frames = []; this.ball = null; this.cand = null; this.lastCheck = -1e9; this.ref = null; this.pending = null; this.putts = [];
   }
   _region(gray, b) {
@@ -423,7 +423,9 @@ export class OverheadStream {
       this.lastCheck = t;
       // every ball-like spot is followed; the first that lies still for 5 looks (~0.4 s) is the ball.
       // (Following only the best one fails when two spots take turns being "best": ball and putter.)
-      const cs = findBallCandidates(gray, this.w, this.h, { expect: this.expectR, roi: this.roi, max: 6 });
+      let cs = findBallCandidates(gray, this.w, this.h, { expect: this.expectR, roi: this.roi, max: 6 });
+      // the ball spot is a preference, not a wall: after ~2 s with no ball in it, look everywhere
+      if (this.roi) { if (cs.length) this.roiMiss = 0; else if (++this.roiMiss > 25) cs = findBallCandidates(gray, this.w, this.h, { expect: this.expectR, max: 6 }); }
       const next = [], used = new Set();
       for (const c of cs) {
         const o = (this.cands || []).find(q => !used.has(q.id) && Math.hypot(q.x - c.x, q.y - c.y) < Math.max(q.r, c.r) * 0.5);
@@ -448,7 +450,13 @@ export class OverheadStream {
       const cur = this._region(gray, this.ball);
       this.chg = cur.length && medDiff(cur, this.ref) > 40 ? (this.chg || 0) + 1 : 0;
       if (this.chg === 1) this.chgK = { t, k: F.length - 1 };
-      if (this.chg >= (this.rollLooks || 1)) { this.chg = 0; this.pending = { ...this.chgK }; (this.log ||= []).push(["roll", +this.chgK.t.toFixed(2)]); return; }
+      if (this.chg >= (this.rollLooks || 1)) {
+        this.chg = 0;
+        // live: a change at the ball counts only after the putter was set at the ball (see canRoll).
+        // Otherwise it was the ball being placed or moved by hand / foot: take it as a new ball.
+        if (this.canRoll && !this.canRoll(t)) { (this.log ||= []).push(['moved', +t.toFixed(2)]); this.ball = null; this.cands = []; return; }
+        this.pending = { ...this.chgK }; (this.log ||= []).push(['roll', +this.chgK.t.toFixed(2)]); return;
+      }
       // imports: other round, still, bright things may be the real ball (app logos, mat dots, a
       // second ball). Watch them too; the one that rolls away is the ball.
       if (this.alts) {
