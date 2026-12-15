@@ -16,3 +16,9 @@ Vendored: js-aruco2 (MIT) and the OpenCV ArUco 4×4 dictionary (BSD), see `vendo
 
 ## Live clips (v2.1)
 Live swings are cut from the camera frames kept in memory (last 15 s, 30 fps JPEG) and encoded to MP4 with WebCodecs (`js/framecap.js`, vendored `mp4-muxer`, MIT). iPhone Safari's MediaRecorder gave empty or broken files after a restart, so it is only the fallback.
+
+### Putting has its own library and sharing (v2.5)
+- **🎯 Practice | ▤ Putt library** switch at the top of the Putting tab. The library has filters (face-on, overhead, saved, holed, missed, today), a holed-% and rhythm summary.
+- **Import finds the view by itself**: a standing golfer = face-on; ball seen, or a golfer seen from above (upside-down body), = overhead. If one view finds no putt, the other is tried. Only a clear full swing (hands above the shoulders of a standing golfer) is passed to the swing importer.
+- **Share video + advice** for putts, and for swings and putts a **full analysis sheet (.txt)** goes with the video: positions, faults with cue and drill, every measurement with the ideal range, and a **coach review** form (agree?, real main fault, score, rate the analysis 1–10).
+- **Putting report** (its own file `putt-report-DATE.json`): view votes, each tracking pass, 3 small pictures from each imported video, the last 30 s of live tracking.

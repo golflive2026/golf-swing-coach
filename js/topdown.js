@@ -226,7 +226,7 @@ export function analyzeOverhead(frames, w, h, { ts = 1, hand = 'R', stimp = 10, 
   const mmPerPx = ball ? BALL_MM / (2 * r) : NaN;
   const cmPerRadius = ball ? r * mmPerPx / 10 : NaN;
   m.strokeLen = (sAddr - S[top]) * cmPerRadius;
-  m.throughLen = (S[finish] - sAddr) * cmPerRadius;
+  m.throughCm = (S[finish] - sAddr) * cmPerRadius;
   m.lenRatio = (S[finish] - sAddr) / Math.max(1e-6, sAddr - S[top]);
   // head speed (real time), smoothed over ~40 ms: fastest before impact vs just before impact
   const real = []; for (let k = top; k < impactK; k++) if (head[k] && S[k] < sAddr - 0.3) real.push(k);

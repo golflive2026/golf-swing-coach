@@ -213,7 +213,7 @@ const MT = {
     pathAngle: ['Path at impact', 'Plus = in to out. Good: within 2 degrees.'],
     startDir: ['Start direction', 'Where the ball starts, compared with your stroke line. Plus = right.'],
     ballSpeed: ['Ball speed', 'Ball speed just after impact.'], estDistance: ['Estimated roll', 'How far the ball would roll on your green speed.'],
-    impactPoint: ['Strike on the face', 'Plus = toward the toe. Good: within 5 mm.'], strokeLen: ['Putter backstroke', 'Putter-head backstroke length.'],
+    impactPoint: ['Strike on the face', 'Plus = toward the toe. Good: within 5 mm.'], strokeLen: ['Putter backstroke', 'Putter-head backstroke length.'], throughCm: ['Putter follow-through', 'Putter-head length through the ball, after impact.'],
   },
   bg: {
     rhythm: ['Ритъм (назад : напред)', 'Времето назад спрямо времето напред. Добрите играчи: около 2 към 1.'],
@@ -231,7 +231,7 @@ const MT = {
     pathAngle: ['Път при удара', 'Плюс = отвътре навън. Добре: до 2 градуса.'],
     startDir: ['Посока на тръгване', 'Къде тръгва топката спрямо линията на замаха. Плюс = надясно.'],
     ballSpeed: ['Скорост на топката', 'Скоростта на топката веднага след удара.'], estDistance: ['Очаквано търкаляне', 'Колко далече би се търкаляла топката при скоростта на вашия грийн.'],
-    impactPoint: ['Удар по лицето', 'Плюс = към върха. Добре: до 5 мм.'], strokeLen: ['Замах на патера назад', 'Дължина на замаха назад на главата на патера.'],
+    impactPoint: ['Удар по лицето', 'Плюс = към върха. Добре: до 5 мм.'], strokeLen: ['Замах на патера назад', 'Дължина на замаха назад на главата на патера.'], throughCm: ['Патерът след удара', 'Колко напред продължава главата на патера след удара.'],
   },
 };
 export const puttMetricName = (k, lang) => ((MT[lang] || MT.en)[k] || MT.en[k] || [k])[0];
@@ -240,7 +240,7 @@ export const puttMetricWhat = (k, lang) => ((MT[lang] || MT.en)[k] || MT.en[k] |
 // formatting in real units (sw = shoulder widths ~ 0.21 x height)
 export const PUTT_EXTRA = {
   faceAngle: { ideal: [-1, 1], unit: '°' }, pathAngle: { ideal: [-2, 2], unit: '°' }, startDir: { ideal: [-1, 1], unit: '°' },
-  ballSpeed: { ideal: [0, 99], unit: 'm/s' }, estDistance: { ideal: [0, 99], unit: 'm' }, impactPoint: { ideal: [-5, 5], unit: 'mm' }, strokeLen: { ideal: [0, 999], unit: 'cm' },
+  ballSpeed: { ideal: [0, 99], unit: 'm/s' }, estDistance: { ideal: [0, 99], unit: 'm' }, impactPoint: { ideal: [-5, 5], unit: 'mm' }, strokeLen: { ideal: [0, 999], unit: 'cm' }, throughCm: { ideal: [0, 999], unit: 'cm' },
 };
 export function puttMeta(k) { return PUTT_METRICS[k] || PUTT_EXTRA[k]; }
 export function fmtPutt(k, v, { heightCm = 178, lang = 'en', speech = false } = {}) {

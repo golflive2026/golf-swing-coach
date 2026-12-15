@@ -32,7 +32,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.4.1';
+const APP_VERSION = '2.5';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -336,7 +336,6 @@ function speakSessionSummary(swings, short = false) {
 $('#btnCam').onclick = () => (L.on ? stopCamera() : startCamera());
 $('#btnDiag').onclick = () => exportDiagnostics();
 $('#btnDiagS').onclick = () => exportDiagnostics();
-$('#puDiag').onclick = () => exportDiagnostics();
 
 // ---------------- build + save a swing ----------------
 async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDate = null, noVideo = false, thumb: thumbIn = null, skipThumb = false }) {
@@ -870,6 +869,56 @@ $('#vDelete').onclick = async () => {
 $('#vShare').onclick = () => shareSwing(V.rec);
 $('#vShareVid').onclick = () => shareVideoAdvice(V.rec);
 // slow-motion clip with the skeleton, lines and the coach's advice burnt in, plus an advice card
+
+// A plain-text sheet that goes WITH the shared video, so a coach (or a friend) sees everything
+// the app measured and said, and can score the analysis and send it back.
+function swingAnalysisText(rec) {
+  const bg = LG() === 'bg', u = U(), m = rec.metrics || {}, L = [];
+  const RT = RESULT_TEXT[LG()] || RESULT_TEXT.en;
+  const r = rec.shankRisk ?? shankRisk(rec.view, m);
+  const sec = v => v == null ? '–' : (bg ? v.toFixed(2).replace('.', ',') : v.toFixed(2));
+  const rule = '────────────────────────────────';
+  L.push(bg ? 'АНАЛИЗ НА ЗАМАХА · Swing Coach' : 'GOLF SWING ANALYSIS · Swing Coach', rule);
+  L.push(`${bg ? 'Голфър' : 'Golfer'}: ${me().name} · ${settings.hand === 'L' ? (bg ? 'ляв' : 'left-handed') : (bg ? 'десен' : 'right-handed')} · ${settings.heightCm} cm`);
+  L.push(`${bg ? 'Дата' : 'Date'}: ${new Date(rec.createdAt).toLocaleString()} · ${bg ? 'Камера' : 'Camera'}: ${rec.view === 'face-on' ? (bg ? 'отпред (face-on)' : 'face-on') : (bg ? 'отзад по линията (DTL)' : 'down-the-line (DTL)')}${rec.ts > 1 ? ` · slow-mo ${rec.ts}×` : ''}${rec.partial ? (bg ? ' · частичен запис' : ' · part of the swing only') : ''}`);
+  L.push(`${bg ? 'Стик' : 'Club'}: ${rec.club || '–'} · ${bg ? 'Резултат от удара (от голфъра)' : 'Shot result (tagged by the golfer)'}: ${rec.result && rec.result.length ? rec.result.map(k => RT[k]).join(', ') : '–'}`);
+  L.push(`${bg ? 'Оценка на движението на тялото' : 'Body-motion score'}: ${scoreTxt(rec.score)}/100 ${bg ? '(само как се движи тялото, не полета на топката)' : '(how the body moves only, not the ball flight)'}`);
+  if (r != null) L.push(shankRiskText(r, u));
+  L.push('', bg ? 'ПОЗИЦИИ (секунди във видеото)' : 'KEY POSITIONS (seconds in the video)');
+  L.push('  ' + POSITIONS.filter(([k]) => rec.seg.times[k] != null).map(([k]) => `${posName(k)} ${sec(rec.seg.times[k])}`).join(' · '));
+  L.push('', bg ? 'ГРЕШКИ (най-важната първа)' : 'FAULTS FOUND (most important first)');
+  if (!rec.faults.length) L.push(bg ? '  Няма големи грешки.' : '  No big faults.');
+  rec.faults.forEach((f, i) => {
+    const F = FT(f.id);
+    L.push(`  ${i + 1}. ${F.title} · ${bg ? 'сила' : 'severity'} ${Math.round(f.severity * 100)}%`);
+    L.push(`     ${bg ? 'Защо' : 'Why'}: ${F.why}`);
+    L.push(`     ${bg ? 'Мисъл' : 'Cue'}: “${F.cue}”`);
+    if (i < 3 && F.steps) F.steps.forEach(st => L.push(`     – ${st}`));
+    if (i < 3 && F.drill) L.push(`     ${bg ? 'Упражнение' : 'Drill'}: ${F.drill}`);
+  });
+  const cs = coachSummary(rec, u);
+  if (cs.good.length) { L.push('', bg ? 'КАКВО Е ДОБРЕ' : 'WHAT IS GOOD'); cs.good.forEach(g => L.push(`  ✓ ${g}`)); }
+  L.push('', bg ? 'ВСИЧКИ ИЗМЕРВАНИЯ (стойност · идеално · оценка)' : 'ALL MEASUREMENTS (value · ideal · status)');
+  const mark = { good: bg ? 'добре' : 'OK', warn: bg ? 'близо' : 'close', bad: bg ? 'извън' : 'OUT', na: '' };
+  for (const [g, keys] of GROUPS) {
+    const ks = keys.filter(k => Number.isFinite(m[k])); if (!ks.length) continue;
+    L.push(`  ${posName(g).toUpperCase()}`);
+    for (const k of ks) L.push(`    ${metricName(k, LG())}: ${fmtMetric(k, m[k], u)} · ${fmtIdeal(k, u) || '–'} · ${mark[metricStatus(k, m[k])] || ''}`);
+  }
+  L.push('', bg ? 'КАК Е ИЗМЕРЕНО' : 'HOW THIS WAS MEASURED');
+  L.push(bg ? '  AI проследява 33 точки на тялото от едно видео (2D). Стикът и топката не се проследяват. Сантиметрите са от ръста. Ъглите от една камера са приблизителни.'
+            : '  AI tracks 33 body points in one video (2D). The club and the ball are not tracked. Centimetres come from the golfer\'s height. Angles from one camera are approximate.');
+  L.push('', rule, bg ? 'ОЦЕНКА ОТ ТРЕНЬОР (попълнете и върнете)' : 'COACH REVIEW (please fill in and send back)');
+  L.push(bg ? '  Съгласен ли сте с грешка №1? Да / Не / Отчасти:' : '  Do you agree with fault #1? Yes / No / Partly:');
+  L.push(bg ? '  Коя е истинската главна грешка?' : '  What is the real main fault?');
+  L.push(bg ? '  Пропусната грешка?' : '  Any fault the app missed?');
+  L.push(bg ? '  Вашата оценка на замаха (0–100):' : '  Your score for this swing (0–100):');
+  L.push(bg ? '  Оценка на този анализ (1–10):' : '  Rate this analysis (1–10):');
+  L.push(bg ? '  Бележки:' : '  Notes:');
+  L.push('', `Swing Coach ${APP_VERSION} · engine ${ENGINE_VERSION}`);
+  return L.join('\n');
+}
+
 async function shareVideoAdvice(rec) {
   const bg = LG() === 'bg', u = U();
   busy(bg ? 'Правя видеото…' : 'Making the video…', 0);
@@ -909,8 +958,10 @@ async function shareVideoAdvice(rec) {
       onProgress: p => busy(bg ? `Правя видеото… ${Math.round(p * 100)}%` : `Making the video… ${Math.round(p * 100)}%`, p),
     });
     const text = [top, cs.fix ? `${cs.fix.title}. ${cs.fix.line} “${cs.fix.cue}”` : '', ...tops.slice(1).map(F => `• ${F.title}: ${F.cue}`), r ? shankRiskText(r, u) : ''].filter(Boolean).join('\n');
-    const file = new File([out], `swing-${new Date(rec.createdAt).toISOString().slice(0, 16).replace(/[:T]/g, '-')}.mp4`, { type: 'video/mp4' });
-    shareFileWithTap(file, out, null, { text, msg: bg ? `Видеото е готово (${fmtBytes(out.size)}). Натиснете „Изпрати“.` : `Video ready (${fmtBytes(out.size)}). Tap Send.` });
+    const stem = `swing-${new Date(rec.createdAt).toISOString().slice(0, 16).replace(/[:T]/g, '-')}`;
+    const file = new File([out], `${stem}.mp4`, { type: 'video/mp4' });
+    const sheet = new File([swingAnalysisText(rec)], `${stem}-analysis.txt`, { type: 'text/plain' });
+    shareFileWithTap(file, out, null, { text, extra: [sheet], msg: bg ? `Видеото и пълният анализ са готови (${fmtBytes(out.size)}). Натиснете „Изпрати“.` : `Video and full analysis ready (${fmtBytes(out.size)}). Tap Send.` });
   } catch (e) { unbusy(); toast((bg ? 'Видеото не стана: ' : 'Could not make the video: ') + e.message, 4000); }
   finally { try { v?.remove(); } catch {} $('#busyVideo').classList.add('hidden'); if (url) setTimeout(() => URL.revokeObjectURL(url), 60000); }
 }
@@ -1164,17 +1215,20 @@ $('#btnVoiceTest').onclick = async () => {
   if (st.ok === false) voiceCheck(true);
 };
 // iPhone only opens the share menu straight after a tap, so: prepare first, then a "Send" tap.
-function shareFileWithTap(file, blob, onSent, { msg = null, text = '' } = {}) {
+function shareFileWithTap(file, blob, onSent, { msg = null, text = '', extra = [] } = {}) {
   const bg = LG() === 'bg';
   busy(msg || (bg ? `Готово: ${fmtBytes(blob.size)}. Натиснете „Изпрати“ и изберете Claude.` : `Ready: ${fmtBytes(blob.size)}. Tap Send, then choose Claude.`), null, () => { unbusy(); $('#busyTap').classList.add('hidden'); });
   const b = $('#busyTap'); b.textContent = bg ? '📤 Изпрати' : '📤 Send'; b.classList.remove('hidden');
   b.onclick = () => {
     b.classList.add('hidden'); unbusy();
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      navigator.share(text ? { files: [file], title: file.name, text } : { files: [file], title: file.name }).then(() => onSent && onSent()).catch(e => { if (e.name !== 'AbortError') download(); });
+    // the video and its analysis sheet go together when the phone allows it
+    const all = extra.length && navigator.canShare && navigator.canShare({ files: [file, ...extra] }) ? [file, ...extra] : [file];
+    if (navigator.canShare && navigator.canShare({ files: all })) {
+      navigator.share(text ? { files: all, title: file.name, text } : { files: all, title: file.name }).then(() => onSent && onSent()).catch(e => { if (e.name !== 'AbortError') download(); });
     } else download();
   };
   function download() {
+    for (const x of extra) { const a = document.createElement('a'); a.href = URL.createObjectURL(x); a.download = x.name; a.click(); }
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click();
     toast(bg ? 'Файлът е изтеглен. Прикачете го в Claude.' : 'File downloaded. Attach it in Claude.', 4000);
     onSent && onSent();
@@ -1314,6 +1368,7 @@ async function reanalyseAll(showToast = false) {
 try { // the putting tab must never stop the swing coach from working
   putting = initPutting({
     store, settings, saveSettings, getPose, busy, unbusy, toast, esc, uid, dayKey, scoreClass, shareFileWithTap, APP_VERSION,
+    errors: () => appErrors, poseStats: () => (pose ? { ...pose.stats } : null),
     activeId: () => activeId, me, stopSwingCamera: () => { if (L.on) stopCamera(true); },
     importSwings: files => { showTab('record'); return importSwingFiles(files); },
   });

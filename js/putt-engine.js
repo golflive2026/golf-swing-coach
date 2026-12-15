@@ -191,3 +191,24 @@ export function puttConsistency(putts) {
     startDirSd: sd(val('startDir')), faceSd: sd(val('faceAngle')),
   };
 }
+
+// A standing golfer seen from the front or from behind: shoulders and hips seen, hips BELOW the
+// shoulders and the head ABOVE them. An overhead camera that sees the golfer from above often gives
+// a "ghost" body that is upside down (hips above the shoulders) — that is not a body view.
+export function isUprightBody(lm) {
+  if (!lm) return false;
+  const vis = [11, 12, 23, 24].reduce((a, i) => a + lm[i * 3 + 2], 0) / 4;
+  if (vis <= 0.5) return false;
+  const sh = (lm[34] + lm[37]) / 2, hip = (lm[70] + lm[73]) / 2, nose = lm[1];
+  return hip - sh > 0.08 && nose < sh - 0.005;
+}
+// Full swing, not a putt: on an upright body both hands go above both shoulders (putts never do).
+export function fullSwingFrames(frames) {
+  let n = 0;
+  for (const f of frames) {
+    const lm = f.lm; if (!isUprightBody(lm)) continue;
+    const sh = Math.min(lm[34], lm[37]);
+    if (lm[46] < sh - 0.01 && lm[49] < sh - 0.01) n++;
+  }
+  return n;
+}

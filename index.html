@@ -87,6 +87,8 @@
   <!-- PUTTING -->
   <section id="tab-putt" class="tab">
     <div class="section-head"><h2 id="puH">Putting coach</h2><span id="puStats" class="muted"></span></div>
+    <div class="seg" id="puSeg"><button class="active" data-p="practice" id="puSegP">🎯 Practice</button><button data-p="library" id="puSegL">▤ Putt library</button></div>
+    <div id="puPractice">
     <div class="filters" id="puView">
       <button class="chip active" data-v="face-on" id="puVF">🧍 Face-on (body)</button>
       <button class="chip" data-v="overhead" id="puVO">⬇️ Overhead (putter + ball)</button>
@@ -115,11 +117,16 @@
     <div id="puImportReport"></div>
     <div id="puLast"></div>
     <div id="puSummary"></div>
-    <button class="btn primary wide" id="puSend">📤 Send new putts to Claude</button>
-    <button class="btn secondary wide" id="puDiag" data-t="diag">📤 Problem or missed swing? Send a report to Claude</button>
-    <div class="section-head"><h3 id="puListH">Your putts</h3></div>
-    <div id="puList"></div>
+    <button class="btn secondary wide" id="puDiag">📤 Problem or missed putt? Send a putting report to Claude</button>
     <details class="card setup" id="puHow"><summary id="puHowS">How to film putts</summary><div id="puHowBody"></div></details>
+    </div>
+    <div id="puLibrary" class="hidden">
+      <div id="puLibStats"></div>
+      <div class="filters" id="puFilters"></div>
+      <div id="puList"></div>
+      <button class="btn secondary wide hidden" id="puMore">More</button>
+      <button class="btn primary wide" id="puSend">📤 Send new putts to Claude</button>
+    </div>
   </section>
 </main>
 
@@ -212,6 +219,7 @@
     <div class="positions" id="pvPositions"></div>
     <div id="pvCoach"></div>
     <div class="pu-row"><span class="muted small" id="pvResL">Result</span><div class="filters tight" id="pvRes"></div></div>
+    <button class="btn primary wide" id="pvShareVid">📤 Share video + advice</button>
     <h3 id="pvFixH">What to fix</h3>
     <div id="pvFaults"></div>
     <h3 id="pvMeasH">Measurements</h3>

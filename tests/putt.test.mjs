@@ -1,5 +1,6 @@
 // Putting engine tests. Run: node tests/putt.test.mjs
-import { findPutts, analyzePutt, puttConsistency } from '../js/putt-engine.js';
+import { findPutts, analyzePutt, puttConsistency, isUprightBody, fullSwingFrames } from '../js/putt-engine.js';
+import { faceOnSwing, dtlSwing } from './synth.mjs';
 import { AR, putt, puttSession } from './synth-putt.mjs';
 import { detectPuttFaults, puttScore, puttFaultText, puttCue, puttSummary, PUTT_FAULTS, puttMetricName, puttSessionText } from '../js/putt-coach.js';
 let fails = 0;
@@ -76,4 +77,15 @@ for (const lang of ['en', 'bg']) {
   check('live capture finds 5 putts', got.length === 5, `${got.length} ${got.map(g => g.n).join(',')}`);
 }
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');
+
+// view check: an upright golfer is a body view; an upside-down "ghost" body (overhead camera) is not;
+// a full swing has hands above the shoulders, a putt never does
+{
+  const pf = putt(), up = pf.filter(f => isUprightBody(f.lm)).length;
+  check('face-on putt: upright body', up >= pf.length * 0.9, `${up}/${pf.length}`);
+  const flip = pf.map(f => ({ t: f.t, lm: f.lm.map((v, i) => i % 3 === 1 ? 1.4 - v : v) }));
+  check('upside-down ghost body: not upright', flip.filter(f => isUprightBody(f.lm)).length === 0);
+  check('putt is not a full swing', fullSwingFrames(pf) === 0 && fullSwingFrames(flip) === 0);
+  check('full swing seen as a full swing (face-on, DTL)', fullSwingFrames(faceOnSwing()) >= 4 && fullSwingFrames(dtlSwing()) >= 4, `${fullSwingFrames(faceOnSwing())} ${fullSwingFrames(dtlSwing())}`);
+}
 process.exit(fails ? 1 : 0);
