@@ -9,8 +9,10 @@ export const PUTT_FAULTS = [
   { id: 'decel', priority: 1, severity: m => ramp(-(m.accel ?? NaN), -0.88, -0.6) },
   { id: 'face_open', priority: 1, severity: m => ramp(m.faceAngle, 1.2, 3) },
   { id: 'face_closed', priority: 1, severity: m => ramp(-(m.faceAngle ?? NaN), 1.2, 3) },
-  { id: 'start_right', priority: 1.5, severity: m => ramp(m.startDir, 1.5, 3.5) },
-  { id: 'start_left', priority: 1.5, severity: m => ramp(-(m.startDir ?? NaN), 1.5, 3.5) },
+  { id: 'start_right', priority: 1.5, severity: m => ramp(m.startVsTarget ?? m.startDir, 1.5, 3.5) },
+  { id: 'start_left', priority: 1.5, severity: m => ramp(-(m.startVsTarget ?? m.startDir ?? NaN), 1.5, 3.5) },
+  { id: 'aim_right', priority: 2, severity: m => ramp(m.aimVsTarget, 2, 5) },
+  { id: 'aim_left', priority: 2, severity: m => ramp(-(m.aimVsTarget ?? NaN), 2, 5) },
   { id: 'head_move', priority: 2, severity: m => Math.max(ramp(m.headMove, 0.08, 0.18), ramp(m.headLift, 0.06, 0.14)) },
   { id: 'hands_stroke', priority: 2, severity: m => ramp(-(m.shoulderShare ?? NaN), -0.5, -0.2) },
   { id: 'quick_back', priority: 2.5, severity: m => ramp(-(m.rhythm ?? NaN), -1.5, -1.0) },
@@ -61,6 +63,26 @@ const T = {
       why: 'При удара лицето сочи наляво от линията (при десняк). Затова топката тръгва наляво. Често ръцете завъртат лицето.',
       steps: ['Дръжте патера леко, около четири от десет.', 'Люлейте раменете. Китките са спокойни.', 'Усетете как лицето гледа целта малко по-дълго след удара.'],
       drill: 'Упражнение „врата“. Сложете две тийчета малко по-широко от главата на патера, до топката. Търкаляйте топки през вратата. После добавете врата за топката една дължина на стик напред.' },
+  },
+  aim_right: {
+    en: { title: 'Your stroke is aimed right of the target', cue: 'Square the putter to the target line first.',
+      why: 'Your putter swings on a line that points right of the target. The ball can only go in if you twist the face at impact.',
+      steps: ['Put the ball on the target line. Aim the putter face at the target first, then set your feet.', 'Lay a club or an alignment stick on the target line and swing parallel to it.', 'Check that your eyes are over the ball, not outside it.'],
+      drill: 'Gate drill. Put two tees just wider than the putter head, on the target line. Putt 20 times through the gate.' },
+    bg: { title: 'Замахът ви е насочен вдясно от целта', cue: 'Първо насочете патера към линията на целта.',
+      why: 'Патерът се движи по линия, която сочи вдясно от целта. Топката влиза само ако завъртите лицето в удара.',
+      steps: ['Сложете топката на линията на целта. Първо насочете лицето на патера към целта, после поставете краката.', 'Сложете стик или пръчка за подравняване по линията на целта и замахвайте успоредно на нея.', 'Проверете, че очите ви са над топката, а не извън нея.'],
+      drill: 'Врата. Забийте два тийа малко по-широко от главата на патера, на линията на целта. Патнете 20 пъти през вратата.' },
+  },
+  aim_left: {
+    en: { title: 'Your stroke is aimed left of the target', cue: 'Square the putter to the target line first.',
+      why: 'Your putter swings on a line that points left of the target. The ball can only go in if you twist the face at impact.',
+      steps: ['Aim the putter face at the target first, then set your feet and shoulders parallel to the line.', 'Lay a club or an alignment stick on the target line and swing parallel to it.', 'Check that your shoulders are not open to the target.'],
+      drill: 'Gate drill. Put two tees just wider than the putter head, on the target line. Putt 20 times through the gate.' },
+    bg: { title: 'Замахът ви е насочен вляво от целта', cue: 'Първо насочете патера към линията на целта.',
+      why: 'Патерът се движи по линия, която сочи вляво от целта. Топката влиза само ако завъртите лицето в удара.',
+      steps: ['Първо насочете лицето на патера към целта, после поставете краката и раменете успоредно на линията.', 'Сложете стик или пръчка за подравняване по линията на целта и замахвайте успоредно на нея.', 'Проверете, че раменете ви не са отворени към целта.'],
+      drill: 'Врата. Забийте два тийа малко по-широко от главата на патера, на линията на целта. Патнете 20 пъти през вратата.' },
   },
   start_right: {
     en: { title: 'The ball starts right of your stroke line', cue: 'Square face at impact.',
@@ -212,6 +234,7 @@ const MT = {
     faceAngle: ['Face at impact', 'Plus = open (right for a right-hander). Good: within 1 degree.'],
     pathAngle: ['Path at impact', 'Plus = in to out. Good: within 2 degrees.'],
     startDir: ['Start direction', 'Where the ball starts, compared with your stroke line. Plus = right.'],
+    startVsTarget: ['Start line vs target', 'Where the ball starts, compared with the target line you set. Plus = right. Good: within 1°.'], aimVsTarget: ['Stroke aim vs target', 'Where your putter swings, compared with the target line. Plus = right.'], pathVsTarget: ['Path vs target', 'Putter direction at impact, compared with the target line. Plus = right.'],
     ballSpeed: ['Ball speed', 'Ball speed just after impact.'], estDistance: ['Estimated roll', 'How far the ball would roll on your green speed.'],
     impactPoint: ['Strike on the face', 'Plus = toward the toe. Good: within 5 mm.'], strokeLen: ['Putter backstroke', 'Putter-head backstroke length.'], throughCm: ['Putter follow-through', 'Putter-head length through the ball, after impact.'],
   },
@@ -230,6 +253,7 @@ const MT = {
     faceAngle: ['Лице при удара', 'Плюс = отворено (надясно при десняк). Добре: до 1 градус.'],
     pathAngle: ['Път при удара', 'Плюс = отвътре навън. Добре: до 2 градуса.'],
     startDir: ['Посока на тръгване', 'Къде тръгва топката спрямо линията на замаха. Плюс = надясно.'],
+    startVsTarget: ['Тръгване спрямо целта', 'Къде тръгва топката спрямо линията към целта, която задахте. Плюс = надясно. Добре: до 1°.'], aimVsTarget: ['Насочване на замаха', 'Накъде се движи патерът спрямо линията към целта. Плюс = надясно.'], pathVsTarget: ['Път спрямо целта', 'Посока на патера в удара спрямо линията към целта. Плюс = надясно.'],
     ballSpeed: ['Скорост на топката', 'Скоростта на топката веднага след удара.'], estDistance: ['Очаквано търкаляне', 'Колко далече би се търкаляла топката при скоростта на вашия грийн.'],
     impactPoint: ['Удар по лицето', 'Плюс = към върха. Добре: до 5 мм.'], strokeLen: ['Замах на патера назад', 'Дължина на замаха назад на главата на патера.'], throughCm: ['Патерът след удара', 'Колко напред продължава главата на патера след удара.'],
   },
@@ -240,6 +264,7 @@ export const puttMetricWhat = (k, lang) => ((MT[lang] || MT.en)[k] || MT.en[k] |
 // formatting in real units (sw = shoulder widths ~ 0.21 x height)
 export const PUTT_EXTRA = {
   faceAngle: { ideal: [-1, 1], unit: '°' }, pathAngle: { ideal: [-2, 2], unit: '°' }, startDir: { ideal: [-1, 1], unit: '°' },
+  startVsTarget: { ideal: [-1, 1], unit: '°' }, aimVsTarget: { ideal: [-2, 2], unit: '°' }, pathVsTarget: { ideal: [-2, 2], unit: '°' },
   ballSpeed: { ideal: [0, 99], unit: 'm/s' }, estDistance: { ideal: [0, 99], unit: 'm' }, impactPoint: { ideal: [-5, 5], unit: 'mm' }, strokeLen: { ideal: [0, 999], unit: 'cm' }, throughCm: { ideal: [0, 999], unit: 'cm' },
 };
 export function puttMeta(k) { return PUTT_METRICS[k] || PUTT_EXTRA[k]; }
@@ -289,7 +314,7 @@ export function puttSummary(rec, { lang = 'en', heightCm = 178 } = {}) {
   return { good, fix: ft ? { id: top.id, title: ft.title, cue: ft.cue, line } : null };
 }
 export const FAULT_METRIC = {
-  decel: ['accel', 'lenRatio'], face_open: ['faceAngle'], face_closed: ['faceAngle'], start_right: ['startDir'], start_left: ['startDir'],
+  decel: ['accel', 'lenRatio'], face_open: ['faceAngle'], face_closed: ['faceAngle'], start_right: ['startVsTarget', 'startDir'], start_left: ['startVsTarget', 'startDir'], aim_right: ['aimVsTarget'], aim_left: ['aimVsTarget'],
   head_move: ['headMove', 'headLift'], hands_stroke: ['shoulderShare'], quick_back: ['rhythm'], slow_back: ['rhythm'], rushed: ['totalTime'], too_slow: ['totalTime'],
   short_through: ['lenRatio'], body_sway: ['hipSway'], path_out_in: ['pathAngle'], path_in_out: ['pathAngle'], off_center: ['impactPoint'],
 };

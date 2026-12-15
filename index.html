@@ -102,6 +102,13 @@
       <button class="flip-btn" id="puFlip" aria-label="Switch camera">⟲</button>
       <div class="track-info" id="puInfo"></div>
     </div>
+    <div class="filters tight hidden" id="puSetup">
+      <button class="chip" data-s="zone" id="puSetZone">⊙ Ball spot</button>
+      <button class="chip" data-s="target" id="puSetTarget">🎯 Target line</button>
+      <button class="chip" data-s="level" id="puSetLevel">📐 Level</button>
+      <button class="chip" data-s="reset" id="puSetReset">↺</button>
+    </div>
+    <div class="small muted hidden" id="puSetupHint" style="margin:-2px 0 8px"></div>
     <div class="actions">
       <button id="puCamBtn" class="btn primary">Start camera</button>
       <label class="btn secondary"><span id="puImpT">Import video</span><input type="file" accept="video/*" id="puImport" multiple hidden></label>

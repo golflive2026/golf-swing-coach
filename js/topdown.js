@@ -37,11 +37,22 @@ function components(mask, w, h, minArea = 4) {
 // the bright mask; the ball centre is a local peak of that distance (= its radius), and the ball
 // must be bright all round at 0.7 r and mostly dark just outside it.
 // opts.expect = radius seen before (px): other sizes are not this ball (white shoes, logos).
-export function findBallCandidates(gray, w, h, { expect = null, max = 8, strict = true } = {}) {
+export function findBallCandidates(gray, w, h, { expect = null, max = 8, strict = true, roi = null } = {}) {
   let sum = 0, sum2 = 0;
   for (let i = 0; i < gray.length; i++) { sum += gray[i]; sum2 += gray[i] * gray[i]; }
   const mean = sum / gray.length, sd = Math.sqrt(Math.max(0, sum2 / gray.length - mean * mean));
   const thr = Math.max(165, Math.min(245, mean + 2.0 * sd));
+  // a ball in shade or a pale-blue drawn ball (other apps) is less bright: try lower levels too
+  const all = [];
+  for (const th of [thr, thr - 25, thr - 45]) {
+    if (th < 125) break;
+    for (const c of ballsAt(gray, w, h, th, { expect, strict, roi })) if (!all.some(q => Math.hypot(q.x - c.x, q.y - c.y) < Math.max(q.r, c.r))) all.push(c);
+    if (all.length && all[0].score > 2.6) break; // a clean ball already
+  }
+  all.sort((p, q) => q.score - p.score);
+  return all.slice(0, max);
+}
+function ballsAt(gray, w, h, thr, { expect, strict, roi }) {
   const N = w * h, mask = new Uint8Array(N);
   for (let i = 0; i < N; i++) mask[i] = gray[i] >= thr ? 1 : 0;
   // chamfer 3-4 distance to the nearest dark pixel (outside the image counts as dark)
@@ -63,6 +74,7 @@ export function findBallCandidates(gray, w, h, { expect = null, max = 8, strict 
     if (v < d[i - 1] || v < d[i + 1] || v < d[i - w] || v < d[i + w] || v < d[i - w - 1] || v < d[i - w + 1] || v < d[i + w - 1] || v < d[i + w + 1]) continue;
     const r = v / 3 + 0.5;
     if (r > maxR) continue;
+    if (roi && Math.hypot(x - roi.x, y - roi.y) > roi.r) continue; // only where the ball is placed
     if (expect && (r < expect * 0.6 || r > expect * 1.6)) continue;
     if (cands.some(c => Math.abs(c.x - x) <= c.r && Math.abs(c.y - y) <= c.r)) continue; // same plateau
     // round: bright at 0.7 r in all 16 directions; dark just outside in at least 11 of 16
@@ -96,11 +108,10 @@ export function findBallCandidates(gray, w, h, { expect = null, max = 8, strict 
     const ra = Math.min(r * 1.2, Math.max(r * 0.85, Math.sqrt(na / Math.PI)));
     cands.push({ x: n ? sx / n : x, y: n ? sy / n : y, r: ra, n: na, score: 2 * outside / 16 + inside / 16 + Math.log(na + 1) * 0.1 }); // round and free first, size counts little
   }
-  cands.sort((p, q) => q.score - p.score);
-  return cands.slice(0, max);
+  return cands;
 }
 export function findBall(gray, w, h, near = null, opts = {}) {
-  const c = findBallCandidates(gray, w, h, { expect: opts.expect || (near && near.r) || null, strict: !near });
+  const c = findBallCandidates(gray, w, h, { expect: opts.expect || (near && near.r) || null, strict: !near, roi: near ? null : opts.roi || null });
   if (!c.length) return null;
   let best = c[0];
   if (near) { let bs = -Infinity; for (const b of c) { const sc = b.score - Math.hypot(b.x - near.x, b.y - near.y) / (near.r * 4); if (sc > bs) { bs = sc; best = b; } } }
@@ -133,11 +144,12 @@ export function analyzeOverhead(frames, w, h, { ts = 1, hand = 'R', stimp = 10, 
     const ref = frames[0].gray, rr = r * 0.6;
     let k1 = -1;
     for (let k = 1; k < n && k1 < 0; k++) {
-      const a = frames[k].gray; let bd = 0, bn = 0;
+      const a = frames[k].gray, dd = [];
       for (let y = Math.floor(cy0 - rr); y <= cy0 + rr; y++) for (let x = Math.floor(cx0 - rr); x <= cx0 + rr; x++) {
-        if (x < 0 || y < 0 || x >= w || y >= h) continue; const i = y * w + x; bd += Math.abs(a[i] - ref[i]); bn++;
+        if (x < 0 || y < 0 || x >= w || y >= h) continue; const i = y * w + x; dd.push(Math.abs(a[i] - ref[i]));
       }
-      if (bn && bd / bn > 40) k1 = k;
+      dd.sort((p, q) => p - q);
+      if (dd.length && dd[dd.length >> 1] > 40) k1 = k; // median: a drawn line over the ball is not the ball moving
     }
     if (k1 > 0) {
       let last = { x: cx0, y: cy0, r };
@@ -387,9 +399,11 @@ export function pickOverheadTs(videoTotal, prefer = null) {
 // Streaming putt finder for the overhead view (live camera and imported videos, incl. PuttrLab exports).
 // push(t, gray, crop) for each frame. A putt is analysed ~1 s (real) after the ball starts to roll.
 // crop (optional) = {gray, w, h, x0, y0, s}: a sharper cut-out near the ball for the marker reader.
+const medDiff = (a, b) => { const d = new Array(a.length); for (let i = 0; i < a.length; i++) d[i] = Math.abs(a[i] - b[i]); d.sort((x, y) => x - y); return d[d.length >> 1]; };
+
 export class OverheadStream {
-  constructor({ w, h, ts = null, preferTs = null, hand = 'R', stimp = 10, maxFrames = 600, reader = null, onPutt = null, onBall = null, alts = false }) {
-    Object.assign(this, { w, h, fixedTs: ts, preferTs, hand, stimp, maxFrames, reader, onPutt, onBall, alts });
+  constructor({ w, h, ts = null, preferTs = null, hand = 'R', stimp = 10, maxFrames = 600, reader = null, onPutt = null, onBall = null, alts = false, roi = null }) {
+    Object.assign(this, { w, h, fixedTs: ts, preferTs, hand, stimp, maxFrames, reader, onPutt, onBall, alts, roi });
     this.frames = []; this.ball = null; this.cand = null; this.lastCheck = -1e9; this.ref = null; this.pending = null; this.putts = [];
   }
   _region(gray, b) {
@@ -406,7 +420,7 @@ export class OverheadStream {
     if (!this.ball) {
       if (t - this.lastCheck < 0.08 * tsGuess) return;
       this.lastCheck = t;
-      const b = findBall(gray, this.w, this.h, null, { expect: this.expectR });
+      const b = findBall(gray, this.w, this.h, null, { expect: this.expectR, roi: this.roi });
       if (b && this.cand && Math.hypot(b.x - this.cand.x, b.y - this.cand.y) < b.r * 0.4) {
         // the ball must lie still for ~0.4 s before we watch it (not a white shoe passing by)
         if (++this.cand.n >= 5) { this.ball = { x: b.x, y: b.y, r: b.r, since: t }; (this.log ||= []).push(['ball', +t.toFixed(2)]); this.ref = this._region(gray, this.ball); this.onBall && this.onBall(this.ball); }
@@ -414,9 +428,9 @@ export class OverheadStream {
       return;
     }
     if (!this.pending) {
-      const cur = this._region(gray, this.ball); let d = 0;
-      for (let i = 0; i < cur.length; i++) d += Math.abs(cur[i] - this.ref[i]);
-      if (cur.length && d / cur.length > 40) { this.pending = { t, k: F.length - 1 }; (this.log ||= []).push(['roll', +t.toFixed(2)]); return; }
+      // median change: a drawn line through the ball that changes colour is not the ball moving
+      const cur = this._region(gray, this.ball);
+      if (cur.length && medDiff(cur, this.ref) > 40) { this.pending = { t, k: F.length - 1 }; (this.log ||= []).push(['roll', +t.toFixed(2)]); return; }
       // imports: other round, still, bright things may be the real ball (app logos, mat dots, a
       // second ball). Watch them too; the one that rolls away is the ball.
       if (this.alts) {
@@ -434,9 +448,8 @@ export class OverheadStream {
         }
         for (const a of this.altList || []) {
           if (a.n < 3) continue;
-          const cur2 = this._region(gray, a); let d2 = 0;
-          for (let i = 0; i < cur2.length; i++) d2 += Math.abs(cur2[i] - a.ref[i]);
-          if (cur2.length && d2 / cur2.length > 40) {
+          const cur2 = this._region(gray, a);
+          if (cur2.length && medDiff(cur2, a.ref) > 40) {
             this.ball = { x: a.x, y: a.y, r: a.r, since: a.since }; this.ref = a.ref; this.altList = [];
             this.pending = { t, k: F.length - 1 }; (this.log ||= []).push(['roll*', +t.toFixed(2)]); return;
           }

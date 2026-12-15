@@ -37,6 +37,12 @@ const PU = {
     camErr: 'Camera permission needed: ', modelErr: 'Could not load the AI model: ', sessSaid: n => `Session of ${n} putts.`, again: 'Send all putts to Claude (again)',
     pos: { address: 'Address', top: 'Top', impact: 'Impact', finish: 'Finish' }, walkGood: 'Good putt.', listen: '🔊 Listen',
     tsHint: 'If the times look 2, 4 or 8 times too slow, the video is slow motion: the app finds that by itself from the stroke.',
+    setZone: '⊙ Ball spot', setTarget: '🎯 Target line', setLevel: '📐 Level',
+    tapZone: 'Tap the screen where the ball lies. I look for the ball only in this circle (not on your shoes).',
+    tapTarget: 'Tap the target on the screen: the hole, or the far end of an alignment stick laid on the target line.',
+    setupHint: z => z ? 'Ball spot ✓ · set the target line once with an alignment stick, then every putt is measured against it.' : 'Overhead setup: 1) Level the phone. 2) Tap ⊙ and mark the ball spot. 3) Tap 🎯 and mark the target.',
+    levelOk: a => `Level ✓ ${a.toFixed(1)}°`, levelBad: a => `Tilted ${a.toFixed(1)}° · make the phone flat`, levelNo: 'No tilt sensor here',
+    pill2: { tilt: 'Phone is tilted · make it flat (📐)', outZone: 'Put the ball in the circle' },
     practice: '🎯 Practice', library: '▤ Putt library', shareVid: '📤 Share video + advice', diag: '📤 Problem or missed putt? Send a putting report to Claude', more: 'Show more',
     f: { all: 'All', 'face-on': '🧍 Face-on', overhead: '⬇️ Overhead', fav: '★ Saved', made: '✓ Holed', miss: '✗ Missed', today: 'Today' },
     libStats: (n, sc, holed, tagged, rh) => `${n} putt${n === 1 ? '' : 's'} · average score ${sc}${tagged ? ` · holed ${holed} of ${tagged} (${Math.round(100 * holed / tagged)}%)` : ''}${rh ? ` · rhythm ${rh}` : ''}`,
@@ -58,6 +64,12 @@ const PU = {
     camErr: 'Нужно е разрешение за камерата: ', modelErr: 'AI моделът не се зареди: ', sessSaid: n => `Тренировка от ${n} пата.`, again: 'Изпрати всички патове на Claude (отново)',
     pos: { address: 'Стойка', top: 'Горе', impact: 'Удар', finish: 'Финал' }, walkGood: 'Добър пат.', listen: '🔊 Чуй',
     tsHint: 'Ако времената са 2, 4 или 8 пъти по-бавни, видеото е забавено: приложението само го разпознава от удара.',
+    setZone: '⊙ Място на топката', setTarget: '🎯 Линия към целта', setLevel: '📐 Ниво',
+    tapZone: 'Докоснете екрана там, където е топката. Търся топката само в този кръг (не по обувките).',
+    tapTarget: 'Докоснете целта на екрана: дупката или далечния край на пръчка, поставена по линията към целта.',
+    setupHint: z => z ? 'Мястото на топката ✓ · задайте веднъж линията към целта с пръчка; после всеки пат се мери спрямо нея.' : 'Настройка отгоре: 1) Изравнете телефона. 2) Натиснете ⊙ и отбележете мястото на топката. 3) Натиснете 🎯 и отбележете целта.',
+    levelOk: a => `Ниво ✓ ${a.toFixed(1).replace('.', ',')}°`, levelBad: a => `Наклон ${a.toFixed(1).replace('.', ',')}° · изправете телефона хоризонтално`, levelNo: 'Няма сензор за наклон',
+    pill2: { tilt: 'Телефонът е наклонен · изравнете го (📐)', outZone: 'Сложете топката в кръга' },
     practice: '🎯 Тренировка', library: '▤ Библиотека патове', shareVid: '📤 Сподели видео + съвет', diag: '📤 Проблем или пропуснат пат? Изпрати доклад за патването на Claude', more: 'Покажи още',
     f: { all: 'Всички', 'face-on': '🧍 Отпред', overhead: '⬇️ Отгоре', fav: '★ Запазени', made: '✓ Вкарани', miss: '✗ Пропуснати', today: 'Днес' },
     libStats: (n, sc, holed, tagged, rh) => `${n} пата · средна оценка ${sc}${tagged ? ` · вкарани ${holed} от ${tagged} (${Math.round(100 * holed / tagged)}%)` : ''}${rh ? ` · ритъм ${rh}` : ''}`,
@@ -67,7 +79,7 @@ const PU = {
 const HOW = {
   en: `<ol>
     <li><b>Face-on (no accessories)</b>: phone in front of your chest, about 2 m away, at chest height. Whole body, putter and ball in the picture. Gives rhythm, stroke time, length, head movement, shoulders vs hands, deceleration.</li>
-    <li><b>Overhead (tripod or overhead arm)</b>: phone about 1 m above the ball, looking straight down. Gives putter path, stroke length in cm, acceleration, ball start line and ball speed, and the roll distance from your green speed.</li>
+    <li><b>Overhead (tripod or overhead arm)</b>: phone about 1 m above the ball, looking straight down. Set up once like the pro systems: <b>📐 Level</b> the phone, tap <b>⊙ Ball spot</b> and mark where the ball lies, lay an alignment stick (or a club) on the line to the hole, tap <b>🎯 Target line</b> and mark its far end. Then I measure aim, start line and path against your real target. Gives putter path, stroke length in cm, acceleration, ball start line and ball speed, and the roll distance from your green speed.</li>
     <li><b>Face angle</b>: print the <a href="marker.html" target="_blank">putter marker</a> and tape it on top of the putter head. Film overhead with the iPhone <b>Slo-Mo</b> camera, then Import.</li>
     <li><b>PuttrLab or other apps</b>: export the overhead video (Share › Save Video), then tap <b>Import video</b> here. I find each putt, cut it and analyse it.</li>
     <li>Tap the distance before you putt and the result after it (In, Short, Long, Left, Right). The session card shows make % and how steady your rhythm is.</li>
@@ -75,7 +87,7 @@ const HOW = {
   </ol>`,
   bg: `<ol>
     <li><b>Отпред (без аксесоари)</b>: телефонът е пред гърдите ви, на около 2 м, на височина на гърдите. Цялото тяло, патерът и топката да се виждат. Дава ритъм, време на удара, дължина, движение на главата, рамене спрямо ръце, забавяне.</li>
-    <li><b>Отгоре (статив или рамо)</b>: телефонът е на около 1 м над топката, гледа право надолу. Дава пътя на патера, дължина на замаха в см, ускорение, посоката на тръгване и скоростта на топката, и колко далече би се търкаляла при вашия грийн.</li>
+    <li><b>Отгоре (статив или рамо)</b>: телефонът е на около 1 м над топката, гледа право надолу. Настройте веднъж като професионалните системи: <b>📐 Ниво</b> за телефона, <b>⊙ Място на топката</b> и докоснете топката, сложете пръчка (или стик) по линията към дупката, <b>🎯 Линия към целта</b> и докоснете далечния ѝ край. Тогава меря насочването, тръгването и пътя спрямо истинската цел. Дава пътя на патера, дължина на замаха в см, ускорение, посоката на тръгване и скоростта на топката, и колко далече би се търкаляла при вашия грийн.</li>
     <li><b>Ъгъл на лицето</b>: отпечатайте <a href="marker.html?lang=bg" target="_blank">маркера за патера</a> и го залепете отгоре на главата. Снимайте отгоре със <b>Slo-Mo</b> камерата на iPhone и после Внеси.</li>
     <li><b>PuttrLab или други приложения</b>: експортирайте видеото отгоре (Сподели › Запази видеото) и натиснете <b>Внеси видео</b> тук. Намирам всеки пат, изрязвам го и го анализирам.</li>
     <li>Изберете разстоянието преди пата и резултата след него (Вкаран, Къс, Дълъг, Ляво, Дясно). Картата на тренировката показва процент вкарани и колко постоянен е ритъмът ви.</li>
@@ -87,6 +99,7 @@ export function initPutting(X) {
   const LG = () => X.settings.lang || 'en';
   const T = () => PU[LG()] || PU.en;
   const S = X.settings;
+  S.puttSetup ||= { zone: null, target: null };
   S.puttView ||= 'face-on'; S.puttDist ||= 2; S.puttTime ||= 0.9; S.stimp ||= 10;
   const U = () => ({ lang: LG(), heightCm: +S.heightCm || 178 });
   const P = { on: false, starting: false, stream: null, rec: null, recStart: 0, cap: null, ar: 9 / 16, q: Promise.resolve(), session: [], lastId: null, gray: null, crop: null, reader: null, view: S.puttView, fpsT: [], imports: [], events: [], diag: [] };
@@ -107,6 +120,10 @@ export function initPutting(X) {
     $('#puSend').textContent = t.send; $('#puSegP').textContent = t.practice; $('#puSegL').textContent = t.library; $('#puDiag').textContent = t.diag; $('#pvShareVid').textContent = t.shareVid; $('#puMore').textContent = t.more; $('#puHowS').textContent = t.how; $('#puHowBody').innerHTML = HOW[LG()] || HOW.en;
     $('#puEmptyText').innerHTML = P.view === 'overhead' ? t.emptyO : t.emptyF; $('#puEmptyIcon').textContent = P.view === 'overhead' ? '📱 ⬇️ ⛳' : '📱 ⟶ 🧍';
     $('#puStimpRow').classList.toggle('hidden', P.view !== 'overhead');
+    $('#puSetup').classList.toggle('hidden', P.view !== 'overhead'); $('#puSetupHint').classList.toggle('hidden', P.view !== 'overhead');
+    $('#puSetZone').textContent = t.setZone; $('#puSetTarget').textContent = t.setTarget; $('#puSetLevel').textContent = t.setLevel;
+    $('#puSetupHint').textContent = P.tap === 'zone' ? t.tapZone : P.tap === 'target' ? t.tapTarget : t.setupHint(!!S.puttSetup.zone);
+    $$('#puSetup .chip').forEach(c => c.classList.toggle('active', !!(c.dataset.s === P.tap || (c.dataset.s === 'zone' && !P.tap && !!S.puttSetup.zone) || (c.dataset.s === 'target' && !P.tap && !!S.puttSetup.target) || (c.dataset.s === 'level' && P.levelOn))));
     if (!P.on) pill(t.off);
     $('#pvFixH').textContent = t.fix; $('#pvMeasH').textContent = t.meas; $('#pvDelete').textContent = t.del; $('#pvResL').textContent = t.result; $('#pvLinesL').textContent = t.lines;
     $('#puDist').innerHTML = DISTS.map(d => `<button class="chip ${+S.puttDist === d ? 'active' : ''}" data-d="${d}">${mTxt(d, LG())}</button>`).join('');
@@ -122,6 +139,58 @@ export function initPutting(X) {
     if (P.on) { stop(true); await start(); }
   });
   $('#puStimp').onchange = e => { S.stimp = +e.target.value; X.saveSettings(); };
+
+  // ---------- overhead setup: ball spot, target line, level (like the pro systems: a fixed ball
+  // position, a target line set once with an alignment stick, and a level camera) ----------
+  $$('#puSetup .chip').forEach(c => c.onclick = async () => {
+    const k = c.dataset.s;
+    if (k === 'reset') { S.puttSetup = { zone: null, target: null }; X.saveSettings(); P.tap = null; applyCamSetup(); applyText(); return; }
+    if (k === 'level') { await levelOn(); applyText(); return; }
+    P.tap = P.tap === k ? null : k; applyText();
+  });
+  $('#puStage').addEventListener('click', e => {
+    if (!P.tap || P.view !== 'overhead' || e.target.closest('button')) return;
+    const r = $('#puCam').getBoundingClientRect(), vw = cam.videoWidth || 9, vh = cam.videoHeight || 16;
+    // the video is drawn "contain": find the picture inside the element
+    const k = Math.min(r.width / vw, r.height / vh), pw = vw * k, ph = vh * k, ox = r.left + (r.width - pw) / 2, oy = r.top + (r.height - ph) / 2;
+    let x = (e.clientX - ox) / pw; const y = (e.clientY - oy) / ph;
+    if (S.camera === 'user') x = 1 - x; // the picture is shown mirrored
+    if (x < 0 || y < 0 || x > 1 || y > 1) return;
+    if (P.tap === 'zone') { S.puttSetup.zone = { x, y }; if (P.cap && P.cap.ball) { P.cap.ball = null; P.cap.cand = null; } }
+    else S.puttSetup.target = { x, y };
+    X.saveSettings(); P.tap = null; applyCamSetup(); applyText();
+  });
+  function applyCamSetup() {
+    if (!P.cap || !P.gray) return;
+    const z = S.puttSetup.zone, w = P.gray.width, h = P.gray.height;
+    P.cap.roi = z ? { x: z.x * w, y: z.y * h, r: 0.22 * w } : null;
+  }
+  async function levelOn() {
+    const t = T();
+    try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) { const p = await DeviceOrientationEvent.requestPermission(); if (p !== 'granted') throw new Error('denied'); } }
+    catch { X.toast(t.levelNo, 3000); return; }
+    if (P.levelOn) return;
+    P.levelOn = true;
+    window.addEventListener('deviceorientation', e => {
+      if (e.beta == null) return;
+      const rad = Math.PI / 180, c = Math.cos(e.beta * rad) * Math.cos(e.gamma * rad);
+      const a = Math.acos(Math.max(-1, Math.min(1, c))) / rad; // 0 = flat face up, 180 = flat face down
+      P.tilt = Math.min(a, 180 - a);
+    });
+  }
+  // angle (degrees, + = right of the target) of the stroke line, start line and path vs the target line
+  function targetMetrics(res, ar) {
+    const z = S.puttSetup, b = res.ball;
+    if (!z.target || !b || !res.axis || !res.right) return;
+    const tx = (z.target.x - b.x) * ar, ty = z.target.y - b.y, L = Math.hypot(tx, ty);
+    if (L < 0.05) return;
+    const rel = Math.atan2(-((tx / L) * res.right.x + (ty / L) * res.right.y), (tx / L) * res.axis.x + (ty / L) * res.axis.y) * 180 / Math.PI;
+    if (Math.abs(rel) > 30) return; // the target is not along the stroke: set wrong
+    const m = res.metrics;
+    m.aimVsTarget = -rel;
+    if (Number.isFinite(m.startDir)) m.startVsTarget = m.startDir - rel;
+    if (Number.isFinite(m.pathAngle)) m.pathVsTarget = m.pathAngle - rel;
+  }
 
   // ---------- results ----------
   function renderResults(host, rec) {
@@ -186,12 +255,12 @@ export function initPutting(X) {
     await X.store.saveSwing(rec, blob, thumb || await thumbOf(blob, seg.times.impact));
     return rec;
   }
-  async function saveOverhead({ blob, res, shift, ar, source, fileName = '', fileDate = null, thumb = null }) {
+  async function saveOverhead({ blob, res, shift, ar, source, fileName = '', fileDate = null, thumb = null, target = null }) {
     const sh = t => +(t + shift).toFixed(4);
     const times = Object.fromEntries(Object.entries(res.seg.times).map(([k, v]) => [k, sh(v)]));
     const rec = finishRec({ id: X.uid(), kind: 'putt', createdAt: Date.now(), day: X.dayKey(), source, view: 'overhead', ar, ts: res.ts || 1, hand: S.hand, profileId: X.activeId(),
       seg: { times }, metrics: res.metrics, start: Math.max(0, times.address - 0.6 * (res.ts || 1)), distance: +S.puttDist, result: [], stimp: +S.stimp,
-      track: { ball: res.ball, axis: res.axis, right: res.right, head: res.head.map(p => ({ ...p, t: sh(p.t) })), ballTrack: res.ballTrack.map(p => ({ ...p, t: sh(p.t) })), marker: res.marker || null },
+      track: { ball: res.ball, axis: res.axis, right: res.right, head: res.head.map(p => ({ ...p, t: sh(p.t) })), ballTrack: res.ballTrack.map(p => ({ ...p, t: sh(p.t) })), marker: res.marker || null, target },
       mime: blob.type, size: blob.size, fileName, fileDate, engine: PUTT_ENGINE });
     await X.store.saveSwing(rec, blob, thumb || await thumbOf(blob, times.impact));
     return rec;
@@ -266,12 +335,14 @@ export function initPutting(X) {
       P.crop = Object.assign(document.createElement('canvas'), { width: 224, height: 224 });
       try { P.reader = makeMarkerReader(await loadAruco()); } catch { P.reader = null; }
       P.markerT = 0; P.markerSeen = null;
-      P.cap = new OverheadStream({ w, h, ts: 1, hand: S.hand, stimp: +S.stimp, maxFrames: 420, reader: P.reader,
+      const z = S.puttSetup.zone;
+      P.cap = new OverheadStream({ w, h, ts: 1, hand: S.hand, stimp: +S.stimp, maxFrames: 420, reader: P.reader, roi: z ? { x: z.x * w, y: z.y * h, r: 0.22 * w } : null,
         onBall: () => pill(t.pill.ballOk, 'armed'),
         onPutt: res => {
           const T0 = res.seg.times;
           const c0 = Math.max(res.t0, T0.address - 0.8), c1 = (T0.finish ?? T0.impact) + 1.0;
-          saveLive(c0, c1, T0.impact, (blob, start, thumb) => saveOverhead({ blob, res, shift: -start, ar: P.ar, source: 'live', thumb }));
+          targetMetrics(res, P.ar);
+          saveLive(c0, c1, T0.impact, (blob, start, thumb) => saveOverhead({ blob, res, shift: -start, ar: P.ar, source: 'live', thumb, target: S.puttSetup.target }));
         } });
       pill(t.pill.ball);
     }
@@ -296,6 +367,20 @@ export function initPutting(X) {
     const g = grayOf(P.crop, video, (b.x - R) * k, (b.y - R) * k, 2 * R * k, 2 * R * k);
     return { gray: g, w: P.crop.width, h: P.crop.height, x0: b.x - R, y0: b.y - R, s: P.crop.width / (2 * R) || s };
   }
+  // ball spot (circle), target line (dashed, through the ball spot or the ball) on the live picture
+  function drawSetup(ctx, W, H, ball) {
+    const z = S.puttSetup.zone, tg = S.puttSetup.target, lw = Math.max(2, W / 260);
+    ctx.save(); ctx.lineWidth = lw;
+    if (z) { ctx.setLineDash([lw * 3, lw * 3]); ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.beginPath(); ctx.arc(z.x * W, z.y * H, 0.22 * W, 0, 7); ctx.stroke(); }
+    const o = ball || z;
+    if (o && tg) {
+      const dx = (tg.x - o.x) * W, dy = (tg.y - o.y) * H, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L, E = Math.max(W, H) * 2;
+      ctx.setLineDash([lw * 5, lw * 4]); ctx.strokeStyle = 'rgba(255,209,102,.9)';
+      ctx.beginPath(); ctx.moveTo(o.x * W - ux * E, o.y * H - uy * E); ctx.lineTo(o.x * W + ux * E, o.y * H + uy * E); ctx.stroke();
+      ctx.setLineDash([]); ctx.fillStyle = '#FFD166'; ctx.beginPath(); ctx.arc(tg.x * W, tg.y * H, lw * 4, 0, 7); ctx.fill();
+    }
+    ctx.restore();
+  }
   function loop() {
     if (!P.on) return;
     const now = performance.now(), t = now / 1000;
@@ -319,6 +404,8 @@ export function initPutting(X) {
         if (!P.fc && P.rec.active && t - P.recStart > 20 && P.cap.quiet(1.5)) enqueue(async () => { const p = await P.rec.start(); P.recStart = p / 1000; });
       } else {
         const st = P.cap, w = P.gray.width;
+        drawSetup(octx, ov.width, ov.height, st.ball ? { x: st.ball.x / w, y: st.ball.y / P.gray.height } : null);
+        if (P.tilt > 5) pill(T().pill2.tilt, 'warn');
         const g = grayOf(P.gray, cam);
         if (P.prevG) { let d = 0, c = 0; for (let i = 0; i < g.length; i += 7) { d += Math.abs(g[i] - P.prevG[i]) > 25; c++; } if (d / c > 0.004) P.moveT = t; }
         P.prevG = g;
@@ -339,7 +426,7 @@ export function initPutting(X) {
         if (!P.fc && P.rec.active && t - P.recStart > 20 && !st.pending && t - (P.moveT || 0) > 1.5) enqueue(async () => { const p = await P.rec.start(); P.recStart = p / 1000; });
       }
     }
-    $('#puInfo').textContent = `${P.fpsT.length} fps`;
+    $('#puInfo').textContent = `${P.fpsT.length} fps${P.levelOn && Number.isFinite(P.tilt) ? ' · 📐 ' + P.tilt.toFixed(1) + '°' : ''}`;
     if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(loop); else requestAnimationFrame(loop);
   }
   function stop(silent = false) {
@@ -521,7 +608,7 @@ export function initPutting(X) {
             const res = pend[i], ts = res.ts || 1; r.ts = ts;
             if (Number.isFinite(res.metrics.faceAngle)) r.marker = true;
             X.busy(`${label}${t.cutting(i + 1, pend.length)}`, (i + 0.5) / pend.length, cancel);
-            const a = Math.max(0, res.seg.times.address - 0.6 * ts), b = Math.min(dur, res.seg.times.finish + 0.8 * ts);
+            const a = Math.max(0, res.seg.times.address - 1.0 * ts), b = Math.min(dur, res.seg.times.finish + 1.2 * ts);
             const clip = await cutClip(v, a, b, { quality: S.quality });
             const rec = await saveOverhead({ blob: clip.blob, res, shift: clip.offset - a, ar, source: 'import', fileName: file.name, fileDate: file.lastModified });
             if (rec) { r.saved++; P.session.push(rec); P.lastId = rec.id; }
@@ -823,7 +910,7 @@ export function initPutting(X) {
     $('#pviewer').classList.add('hidden'); renderSession(); renderList();
   };
   const statusOf = (k, v) => { if (PUTT_METRICS[k]) return puttStatus(k, v); const M = puttMeta(k); if (!M || M.ideal[1] >= 99) return 'na'; const [lo, hi] = M.ideal; if (v >= lo && v <= hi) return 'good'; return Math.abs(v < lo ? lo - v : v - hi) < (hi - lo) * 0.75 ? 'warn' : 'bad'; };
-  const ORDER = ['rhythm', 'totalTime', 'backTime', 'fwdTime', 'accel', 'faceAngle', 'pathAngle', 'startDir', 'impactPoint', 'ballSpeed', 'estDistance', 'strokeLen', 'throughCm', 'backLen', 'throughLen', 'lenRatio', 'headMove', 'headLift', 'shoulderShare', 'shoulderRock', 'hipSway'];
+  const ORDER = ['rhythm', 'totalTime', 'backTime', 'fwdTime', 'accel', 'startVsTarget', 'aimVsTarget', 'pathVsTarget', 'faceAngle', 'pathAngle', 'startDir', 'impactPoint', 'ballSpeed', 'estDistance', 'strokeLen', 'throughCm', 'backLen', 'throughLen', 'lenRatio', 'headMove', 'headLift', 'shoulderShare', 'shoulderRock', 'hipSway'];
   function renderInfo() {
     const rec = VW.rec, m = rec.metrics, u = U(), t = T(), bg = LG() === 'bg';
     $('#pvPositions').innerHTML = PUTT_POSITIONS.map(([k], i) => rec.seg.times[k] != null ? `<button class="chip" data-k="${k}">${i + 1}. ${t.pos[k]}</button>` : '').join('');
