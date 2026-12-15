@@ -30,7 +30,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.3';
+const APP_VERSION = '2.3.1';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -154,7 +154,7 @@ async function startCameraInner() {
   L.rec = new ClipRecorder(L.stream, { bitrate: BITRATES[settings.quality] });
   // clips from the camera frames + WebCodecs when the phone can (iPhone MediaRecorder is unreliable)
   L.fc = null;
-  try { if (await frameCaptureSupported()) L.fc = new FrameCapture(cam, { fps: 30, bitrate: Math.min(2_500_000, BITRATES[settings.quality]) }); } catch (e) { logEv('framecap-error', { err: String(e.message || e) }); }
+  try { if (await frameCaptureSupported()) L.fc = new FrameCapture(cam, { fps: 30, bitrate: Math.min(1_200_000, BITRATES[settings.quality]) }); } catch (e) { logEv('framecap-error', { err: String(e.message || e) }); }
   logEv('recorder', { kind: L.fc ? 'frames+webcodecs' : 'mediarecorder', mime: L.fc ? 'video/mp4' : L.rec.mime });
   const startClip = t => { if (L.fc) return; enqueue(() => L.rec.start().then(p => { L.recStart = p / 1000; })); L.recStart = t; };
   L.cap = new AutoCapture({
