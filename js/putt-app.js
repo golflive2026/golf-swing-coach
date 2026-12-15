@@ -9,6 +9,7 @@ import { drawSkeleton } from './draw.js';
 import { ClipRecorder, BITRATES, pickMime } from './recorder.js';
 import { makeVideo, loaded, grabFrame, toBlob, cutClip, seek } from './media.js';
 import { speak, stopSpeaking, unlockVoice } from './voice.js';
+import { FrameCapture, frameCaptureSupported } from './framecap.js';
 
 export const PUTT_ENGINE = '1.0';
 const $ = s => document.querySelector(s);
@@ -24,7 +25,7 @@ const PU = {
     off: 'Camera off', dist: 'Distance', last: 'Last putt', metro: '🎵 Metronome', stimp: 'Green speed (Stimp)', send: '📤 Send new putts to Claude', list: 'Your putts', how: 'How to film putts',
     emptyF: 'Phone in front of you at chest height, about 2 m away.<br>Whole body, putter and ball in frame.', emptyO: 'Phone about 1 m above the ball, looking straight down.<br>Ball, putter and 30 cm in front of the ball in frame.',
     res: { made: '✓ In', short: 'Short', long: 'Long', left: 'Left', right: 'Right' },
-    pill: { ready: 'I see you · settle at address', frame: 'Step into the frame', ball: 'Put a ball down', ballOk: 'Ball found · putt when ready', putt: 'Putt saved', saving: 'Analysing putt…', no: 'Not a putt · not saved' },
+    pill: { ready: 'I see you · settle at address', frame: 'Step into the frame', ball: 'Put a ball down', ballOk: 'Ball ✓', markerOk: 'marker ✓ · putt when ready', markerNo: 'no marker (face angle off) · putt when ready', putt: 'Putt saved', saving: 'Analysing putt…', no: 'Not a putt · not saved' },
     seen: n => `${n} putt${n === 1 ? '' : 's'}`, putt: 'Putt', score: 'Putt score', rhythmGood: 'good is about 2:1', coachMe: '🎙 Coach me through this putt', fixFirst: 'Fix this first', noFault: 'No faults in this putt. Keep this stroke.',
     fix: 'What to fix', meas: 'Measurements', del: 'Delete putt', delQ: 'Delete this putt?', result: 'Result', lines: 'lines', play: 'Play', pause: 'Pause',
     tapRow: 'Tap a row for a plain explanation.', cmNote: h => `Body sizes in cm are worked out from your height (${h} cm). Overhead sizes come from the ball (42.67 mm).`,
@@ -41,7 +42,7 @@ const PU = {
     off: 'Камерата е изключена', dist: 'Разстояние', last: 'Последен пат', metro: '🎵 Метроном', stimp: 'Скорост на грийна (Stimp)', send: '📤 Изпрати новите патове на Claude', list: 'Вашите патове', how: 'Как да снимате патове',
     emptyF: 'Телефонът е пред вас на височина на гърдите, на около 2 м.<br>Цялото тяло, патерът и топката да се виждат.', emptyO: 'Телефонът е на около 1 м над топката, гледа право надолу.<br>Топката, патерът и 30 см пред топката да се виждат.',
     res: { made: '✓ Вкаран', short: 'Къс', long: 'Дълъг', left: 'Ляво', right: 'Дясно' },
-    pill: { ready: 'Виждам ви · застанете в стойка', frame: 'Влезте в кадъра', ball: 'Сложете топка', ballOk: 'Топката е намерена · патвайте', putt: 'Патът е записан', saving: 'Анализирам пата…', no: 'Не е пат · не е записан' },
+    pill: { ready: 'Виждам ви · застанете в стойка', frame: 'Влезте в кадъра', ball: 'Сложете топка', ballOk: 'Топка ✓', markerOk: 'маркер ✓ · патвайте', markerNo: 'няма маркер (без ъгъл на лицето) · патвайте', putt: 'Патът е записан', saving: 'Анализирам пата…', no: 'Не е пат · не е записан' },
     seen: n => `${n} пата`, putt: 'Пат', score: 'Оценка на пата', rhythmGood: 'добре е около 2:1', coachMe: '🎙 Обясни ми пата с глас', fixFirst: 'Поправете първо', noFault: 'Няма грешки в този пат. Запазете този удар.',
     fix: 'Какво да поправите', meas: 'Измервания', del: 'Изтрий пата', delQ: 'Да изтрия ли този пат?', result: 'Резултат', lines: 'линии', play: 'Пусни', pause: 'Пауза',
     tapRow: 'Натиснете ред за обяснение.', cmNote: h => `Размерите на тялото в см са изчислени от ръста ви (${h} см). Размерите отгоре са от топката (42,67 мм).`,
@@ -163,7 +164,7 @@ export function initPutting(X) {
     try { const url = URL.createObjectURL(blob); const v = makeVideo(url); await loaded(v); const c = await grabFrame(v, t, 300); const b = await toBlob(c); v.remove(); URL.revokeObjectURL(url); return b; }
     catch { return null; }
   }
-  async function saveFaceOn({ blob, frames, ar, ts, source, fileName = '', fileDate = null, start = 0 }) {
+  async function saveFaceOn({ blob, frames, ar, ts, source, fileName = '', fileDate = null, start = 0, thumb = null }) {
     const found = findPutts(frames, ar, { ts, hand: S.hand });
     if (!found.length) return null;
     // the putt nearest the clip centre
@@ -171,17 +172,17 @@ export function initPutting(X) {
     const { metrics } = analyzePutt(frames, ar, seg, { hand: S.hand });
     const rec = finishRec({ id: X.uid(), kind: 'putt', createdAt: Date.now(), day: X.dayKey(), source, view: 'face-on', ar, ts, hand: S.hand, profileId: X.activeId(),
       frames, seg: { ...seg, times: seg.times }, metrics, start, distance: +S.puttDist, result: [], mime: blob.type, size: blob.size, fileName, fileDate, engine: PUTT_ENGINE });
-    await X.store.saveSwing(rec, blob, await thumbOf(blob, seg.times.impact));
+    await X.store.saveSwing(rec, blob, thumb || await thumbOf(blob, seg.times.impact));
     return rec;
   }
-  async function saveOverhead({ blob, res, shift, ar, source, fileName = '', fileDate = null }) {
+  async function saveOverhead({ blob, res, shift, ar, source, fileName = '', fileDate = null, thumb = null }) {
     const sh = t => +(t + shift).toFixed(4);
     const times = Object.fromEntries(Object.entries(res.seg.times).map(([k, v]) => [k, sh(v)]));
     const rec = finishRec({ id: X.uid(), kind: 'putt', createdAt: Date.now(), day: X.dayKey(), source, view: 'overhead', ar, ts: res.ts || 1, hand: S.hand, profileId: X.activeId(),
       seg: { times }, metrics: res.metrics, start: Math.max(0, times.address - 0.6 * (res.ts || 1)), distance: +S.puttDist, result: [], stimp: +S.stimp,
       track: { ball: res.ball, axis: res.axis, right: res.right, head: res.head.map(p => ({ ...p, t: sh(p.t) })), ballTrack: res.ballTrack.map(p => ({ ...p, t: sh(p.t) })), marker: res.marker || null },
       mime: blob.type, size: blob.size, fileName, fileDate, engine: PUTT_ENGINE });
-    await X.store.saveSwing(rec, blob, await thumbOf(blob, times.impact));
+    await X.store.saveSwing(rec, blob, thumb || await thumbOf(blob, times.impact));
     return rec;
   }
   async function afterPutt(rec) {
@@ -215,17 +216,37 @@ export function initPutting(X) {
     $('#puStage').style.aspectRatio = `${cam.videoWidth} / ${cam.videoHeight}`;
     ov.width = cam.videoWidth; ov.height = cam.videoHeight;
     P.rec = new ClipRecorder(P.stream, { bitrate: BITRATES[S.quality] });
-    const restart = () => enqueue(async () => { const p = await P.rec.start(); P.recStart = p / 1000; });
-    if (P.view === 'face-on') {
-      try { P.pose = await X.getPose(); } catch (e) { X.toast(t.modelErr + e.message, 5000); stop(true); return; }
-      P.cap = new PuttCapture({ ar: P.ar, hand: S.hand, onPutt: (seg, frames) => {
-        const t0 = P.recStart;
-        pill(t.pill.saving);
+    // clips from the camera frames + WebCodecs (the iPhone video recorder fails after a restart)
+    P.fc = null;
+    try { if (await frameCaptureSupported()) P.fc = new FrameCapture(cam, { fps: 30, keep: 12 }); } catch {}
+    const restart = () => { if (!P.fc) enqueue(async () => { const p = await P.rec.start(); P.recStart = p / 1000; }); };
+    // cut [c0, c1] (camera clock) out of the frame buffer now, encode it in the queue
+    const saveLive = (c0, c1, thumbT, save) => {
+      pill(t.pill.saving);
+      if (P.fc) {
+        const fc = P.fc, taken = fc.take(c0, c1);
+        const near = taken.reduce((a, f) => (!a || Math.abs(f.t - thumbT) < Math.abs(a.t - thumbT) ? f : a), null);
+        enqueue(async () => {
+          let blob = null, start = c0;
+          try { const c = await fc.clip(c0, c1, taken); blob = c.blob; start = c.start; } catch (e) { console.warn('putt clip', e); }
+          const rec = blob ? await save(blob, start, near && near.blob) : null;
+          if (rec) { pill(`${t.pill.putt} · ${P.session.length + 1}`, 'armed'); await afterPutt(rec); } else pill(t.pill.no);
+        });
+      } else {
+        const t0 = P.recStart; // read now: the next recording may start before this one is saved
         enqueue(async () => {
           const blob = await P.rec.stop(); const p = await P.rec.start(); P.recStart = p / 1000;
-          const rel = frames.map(f => ({ t: +(f.t - t0).toFixed(4), lm: f.lm }));
-          const rec = blob && blob.size ? await saveFaceOn({ blob, frames: rel, ar: P.ar, ts: 1, source: 'live', start: Math.max(0, rel[0].t) }) : null;
+          const rec = blob && blob.size ? await save(blob, t0, null) : null;
           if (rec) { pill(`${t.pill.putt} · ${P.session.length + 1}`, 'armed'); await afterPutt(rec); } else pill(t.pill.no);
+        });
+      }
+    };
+    if (P.view === 'face-on') {
+      try { P.pose = await X.getPose(); } catch (e) { X.toast(t.modelErr + e.message, 5000); stop(true); return; }
+      P.cap = new PuttCapture({ ar: P.ar, hand: S.hand, onPutt: (seg, frames, win) => {
+        saveLive(win.t0, win.t1, seg.times.impact, (blob, start, thumb) => {
+          const rel = frames.map(f => ({ t: +(f.t - start).toFixed(4), lm: f.lm }));
+          return saveFaceOn({ blob, frames: rel, ar: P.ar, ts: 1, source: 'live', start: Math.max(0, rel[0].t), thumb });
         });
       } });
     } else {
@@ -233,16 +254,13 @@ export function initPutting(X) {
       P.gray = Object.assign(document.createElement('canvas'), { width: w, height: h });
       P.crop = Object.assign(document.createElement('canvas'), { width: 224, height: 224 });
       try { P.reader = makeMarkerReader(await loadAruco()); } catch { P.reader = null; }
+      P.markerT = 0; P.markerSeen = null;
       P.cap = new OverheadStream({ w, h, ts: 1, hand: S.hand, stimp: +S.stimp, maxFrames: 420, reader: P.reader,
         onBall: () => pill(t.pill.ballOk, 'armed'),
         onPutt: res => {
-          const t0 = P.recStart;
-          pill(t.pill.saving);
-          enqueue(async () => {
-            const blob = await P.rec.stop(); const p = await P.rec.start(); P.recStart = p / 1000;
-            const rec = blob && blob.size ? await saveOverhead({ blob, res, shift: -t0, ar: P.ar, source: 'live' }) : null;
-            if (rec) { pill(`${t.pill.putt} · ${P.session.length + 1}`, 'armed'); await afterPutt(rec); } else pill(t.pill.no);
-          });
+          const T0 = res.seg.times;
+          const c0 = Math.max(res.t0, T0.address - 0.8), c1 = (T0.finish ?? T0.impact) + 1.0;
+          saveLive(c0, c1, T0.impact, (blob, start, thumb) => saveOverhead({ blob, res, shift: -start, ar: P.ar, source: 'live', thumb }));
         } });
       pill(t.pill.ball);
     }
@@ -270,6 +288,10 @@ export function initPutting(X) {
   function loop() {
     if (!P.on) return;
     const now = performance.now(), t = now / 1000;
+    // the screen can refresh faster than the camera: at most ~75 tracked frames a second
+    if (now - (P.lastProc || 0) < 1000 / 75) { if (cam.requestVideoFrameCallback) cam.requestVideoFrameCallback(loop); else requestAnimationFrame(loop); return; }
+    P.lastProc = now;
+    P.fc?.push(t);
     P.fpsT.push(now); while (P.fpsT.length && now - P.fpsT[0] > 1000) P.fpsT.shift();
     octx.clearRect(0, 0, ov.width, ov.height);
     if (cam.readyState >= 2) {
@@ -278,18 +300,27 @@ export function initPutting(X) {
         if (lm) drawSkeleton(octx, lm, ov.width, ov.height, { width: Math.max(3, ov.width / 220) });
         P.cap.push(t, lm);
         if (!lm) pill(T().pill.frame, 'warn');
-        if (P.rec.active && t - P.recStart > 20 && P.cap.quiet(1.5)) enqueue(async () => { const p = await P.rec.start(); P.recStart = p / 1000; });
+        if (!P.fc && P.rec.active && t - P.recStart > 20 && P.cap.quiet(1.5)) enqueue(async () => { const p = await P.rec.start(); P.recStart = p / 1000; });
       } else {
         const st = P.cap, w = P.gray.width;
         const g = grayOf(P.gray, cam);
         if (P.prevG) { let d = 0, c = 0; for (let i = 0; i < g.length; i += 7) { d += Math.abs(g[i] - P.prevG[i]) > 25; c++; } if (d / c > 0.004) P.moveT = t; }
         P.prevG = g;
-        st.push(t, g, cropOf(cam, st.ball, w));
+        const crop = cropOf(cam, st.ball, w);
+        st.push(t, g, crop);
         if (st.ball) {
           const k = ov.width / w; octx.strokeStyle = '#3DDC84'; octx.lineWidth = Math.max(3, ov.width / 300);
           octx.beginPath(); octx.arc(st.ball.x * k, st.ball.y * k, st.ball.r * k * 1.6, 0, 7); octx.stroke();
+          // is the putter marker visible? (checked twice a second while waiting at address)
+          if (P.reader && crop && !st.pending && t - P.markerT > 0.5) {
+            P.markerT = t;
+            const m = P.reader(crop.gray, crop.w, crop.h, { x: crop.w / 2, y: crop.h / 2, half: crop.w / 2 - 1 });
+            P.markerSeen = m ? { x: crop.x0 + m.cx / crop.s, y: crop.y0 + m.cy / crop.s, size: m.size / crop.s, t } : (P.markerSeen && t - P.markerSeen.t < 1.2 ? P.markerSeen : null);
+            pill(`${T().pill.ballOk} · ${P.markerSeen ? T().pill.markerOk : T().pill.markerNo}`, P.markerSeen ? 'armed' : '');
+          }
+          if (P.markerSeen) { const ms = P.markerSeen; octx.strokeStyle = '#FFD166'; octx.strokeRect((ms.x - ms.size * 0.7) * k, (ms.y - ms.size * 0.7) * k, ms.size * 1.4 * k, ms.size * 1.4 * k); }
         }
-        if (P.rec.active && t - P.recStart > 20 && !st.pending && t - (P.moveT || 0) > 1.5) enqueue(async () => { const p = await P.rec.start(); P.recStart = p / 1000; });
+        if (!P.fc && P.rec.active && t - P.recStart > 20 && !st.pending && t - (P.moveT || 0) > 1.5) enqueue(async () => { const p = await P.rec.start(); P.recStart = p / 1000; });
       }
     }
     $('#puInfo').textContent = `${P.fpsT.length} fps`;
@@ -298,7 +329,7 @@ export function initPutting(X) {
   function stop(silent = false) {
     if (!P.on && !P.stream) return;
     P.on = false;
-    P.rec?.discard(); P.stream?.getTracks().forEach(t => t.stop()); P.stream = null; cam.srcObject = null;
+    P.rec?.discard(); if (P.fc) { P.fc.clear(); P.fc = null; } P.stream?.getTracks().forEach(t => t.stop()); P.stream = null; cam.srcObject = null;
     octx.clearRect(0, 0, ov.width, ov.height);
     try { P.wake?.release(); } catch {}
     $('#puEmpty').classList.remove('hidden'); $('#puCamBtn').textContent = T().start; $('#puCamBtn').classList.add('primary'); pill(T().off);

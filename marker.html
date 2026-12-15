@@ -25,15 +25,17 @@
 <div class="noprint bar"><button onclick="print()" id="bPrint">🖨 Print</button><button class="alt" id="bLang">Български</button><button class="alt" onclick="location.href='./'" id="bBack">◀︎ App</button></div>
 <h1 id="h">Putter marker (for face angle)</h1>
 <p id="p1">Print at <b>100 % size</b> (turn off "fit to page"). Check the line below with a ruler: it must be exactly 5 cm.</p>
-<div class="ruler"></div><div class="m" id="rl">5 cm</div>
+<div class="ruler"></div><div class="m" id="rl" style="width:50mm">5 cm</div>
 <div class="row" id="markers"></div>
 <div class="note">
   <ol id="steps">
-    <li>Cut out <b>one</b> marker with its white edge. Use 40 mm on a mallet putter, 30 mm on a blade.</li>
-    <li>Tape it flat on <b>top</b> of the putter head, behind the face. Any rotation is fine. Do not cover it with shiny tape.</li>
-    <li>Put the phone on a tripod or an overhead arm, <b>about 1 m above</b> the ball, looking straight down. Ball, putter and 30 cm in front of the ball must be in the picture.</li>
-    <li>Film with the iPhone <b>Slo-Mo</b> camera (240 fps is best), in good light, then use <b>Import</b> in the 🎯 Putting tab. Live overhead capture also works, but the face angle needs slow motion.</li>
-    <li>The app finds the ball, the putter and the marker. It measures face angle at impact, path, start direction, stroke length, rhythm and ball speed.</li>
+    <li><b>Print</b> this page at 100 % (no "fit to page"). The line above must measure exactly 5 cm. Matte paper is best (no shine).</li>
+    <li><b>Cut out one marker</b> with its white edge: <b>40 mm</b> on a mallet putter, <b>30 mm</b> on a blade. Keep a spare.</li>
+    <li><b>Tape it flat on top of the putter head</b>, behind the face. Any rotation is fine. Use clear matte tape only at the edges, or a glue stick. The white edge must stay visible.</li>
+    <li><b>Phone</b>: tripod or overhead arm with a phone clamp, <b>about 1 m above the ball, looking straight down</b>. In the picture: the ball, the putter at address and about 30 cm in front of the ball. Good, even light, no strong shadow on the putter.</li>
+    <li><b>Auto-capture</b>: open the app › 🎯 Putting › <b>⬇️ Overhead</b> › set the green speed (Stimp) › <b>Start camera</b>. Wait for the green circle on the ball and the label <b>"Ball ✓ · marker ✓"</b> (a yellow square shows the marker). Then putt: each putt is found, cut and saved by itself.</li>
+    <li><b>Most exact face angle</b>: the live camera gives about 60 frames a second, so the app marks the face angle "approx.". For exact values film with the iPhone <b>Slo-Mo</b> camera (240 fps) from the same place, then tap <b>Import video</b>.</li>
+    <li>Tap the distance before you putt and the result after it. The app measures face angle at impact, start direction, path, stroke length, rhythm, deceleration and ball speed.</li>
   </ol>
 </div>
 <script src="vendor/aruco/cv.js"></script>
@@ -45,11 +47,13 @@
     en: { h: 'Putter marker (for face angle)', p1: 'Print at <b>100 % size</b> (turn off "fit to page"). Check the line below with a ruler: it must be exactly 5 cm.', print: '🖨 Print', lang: 'Български', back: '◀︎ App',
       steps: null, size: mm => `${mm} mm` },
     bg: { h: 'Маркер за патера (за ъгъла на лицето)', p1: 'Отпечатайте в <b>100 % размер</b> (изключете „побери в страницата“). Проверете линията с линийка: трябва да е точно 5 см.', print: '🖨 Печат', lang: 'English', back: '◀︎ Приложение',
-      steps: ['Изрежете <b>един</b> маркер с бялата рамка. 40 мм за mallet патер, 30 мм за blade.',
-        'Залепете го плоско <b>отгоре</b> на главата на патера, зад лицето. Ъгълът няма значение. Не го покривайте с лъскаво тиксо.',
-        'Сложете телефона на статив или рамо <b>около 1 м над</b> топката, гледащ право надолу. Топката, патерът и 30 см пред топката трябва да се виждат.',
-        'Снимайте с <b>Slo-Mo</b> камерата на iPhone (240 fps е най-добре), на добра светлина, после <b>Внеси</b> в раздел 🎯 Пат. Работи и запис на живо отгоре, но за ъгъла на лицето е нужно забавено видео.',
-        'Приложението намира топката, патера и маркера. Измерва ъгъла на лицето при удара, пътя, посоката на тръгване, дължината на замаха, ритъма и скоростта на топката.'], size: mm => `${mm} мм` },
+      steps: ['<b>Отпечатайте</b> страницата в 100 % (без „побери в страницата“). Линията горе трябва да е точно 5 см. Най-добре на матова хартия (без отблясък).',
+        '<b>Изрежете един маркер</b> с бялата рамка: <b>40 мм</b> за mallet патер, <b>30 мм</b> за blade. Пазете един резервен.',
+        '<b>Залепете го плоско отгоре на главата на патера</b>, зад лицето. Ъгълът няма значение. Използвайте матово тиксо само по краищата или сухо лепило. Бялата рамка трябва да се вижда.',
+        '<b>Телефон</b>: статив или рамо с щипка, <b>на около 1 м над топката, гледащ право надолу</b>. В кадъра: топката, патерът в стойка и около 30 см пред топката. Добра, равна светлина, без силна сянка върху патера.',
+        '<b>Автоматичен запис</b>: приложението › 🎯 Пат › <b>⬇️ Отгоре</b> › изберете скоростта на грийна (Stimp) › <b>Пусни камерата</b>. Изчакайте зеления кръг около топката и надписа <b>„Топка ✓ · маркер ✓“</b> (жълто квадратче показва маркера). После патвайте: всеки пат се намира, изрязва и записва сам.',
+        '<b>Най-точен ъгъл на лицето</b>: камерата на живо дава около 60 кадъра в секунда, затова ъгълът е отбелязан „приблизително“. За точни стойности снимайте със <b>Slo-Mo</b> камерата на iPhone (240 кадъра) от същото място и натиснете <b>Внеси видео</b>.',
+        'Изберете разстоянието преди пата и резултата след него. Приложението мери ъгъла на лицето при удара, посоката на тръгване, пътя, дължината на замаха, ритъма, забавянето и скоростта на топката.'], size: mm => `${mm} мм` },
   };
   const enSteps = [...document.querySelectorAll('#steps li')].map(li => li.innerHTML);
   let lang = (new URLSearchParams(location.search).get('lang')) || (JSON.parse(localStorage.getItem('gsc-settings') || '{}').lang) || 'en';
