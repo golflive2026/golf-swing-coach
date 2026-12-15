@@ -460,12 +460,16 @@ export function initPutting(X) {
     const state = { cancelled: false, video: null, preferTs: null };
     const cancel = () => { state.cancelled = true; state.video?.pause(); };
     const out = [];
+    // already imported (same file name and date): skip, so nothing is saved twice
+    const have = new Set((await myPutts()).filter(r => r.source === 'import' && r.fileName).map(r => `${r.fileName}|${r.fileDate}`));
     for (let i = 0; i < files.length && !state.cancelled; i++) {
+      if (have.has(`${files[i].name}|${files[i].lastModified}`)) { out.push({ name: files[i].name, saved: 0, dup: true }); continue; }
       const r = await importOne(files[i], files.length > 1 ? `${i + 1}/${files.length}: ` : '', state, cancel);
       if (r.ts && r.saved) state.preferTs ||= r.ts;
       out.push(r);
     }
     X.unbusy();
+    const dups = out.filter(r => r.dup).length;
     const swings = files.filter((f, i) => out[i] && out[i].swing);
     if (swings.length && !state.cancelled) {
       X.toast(LG() === 'bg' ? `${swings.length} видео с пълен замах · внасям ги в Запис` : `${swings.length} full-swing video${swings.length > 1 ? 's' : ''} · importing in Record`, 3500);
@@ -474,7 +478,8 @@ export function initPutting(X) {
     }
     const t = T(), saved = out.reduce((a, r) => a + r.saved, 0);
     $('#puImportReport').innerHTML = `<div class="card"><b>${X.esc(t.imported(saved, files.length))}</b>
-      ${out.map(r => `<div class="small muted">${X.esc(r.name)}: ${r.swing ? (LG() === 'bg' ? 'пълен замах → раздел Запис' : 'full swing → Record tab') : r.error ? 'error: ' + X.esc(r.error) : r.saved ? X.esc(t.found(r.saved, r.view === 'overhead' ? t.viewO : t.viewF, r.ts)) + (r.marker ? ' · ' + t.marker : '') : t.noneFound}</div>`).join('')}
+      ${dups ? `<div class="small">${LG() === 'bg' ? `${dups} видео вече са внесени · пропуснати` : `${dups} video${dups > 1 ? 's' : ''} already imported · skipped`}</div>` : ''}
+      ${out.map(r => `<div class="small muted">${X.esc(r.name)}: ${r.dup ? (LG() === 'bg' ? 'вече е внесено' : 'already imported') : r.swing ? (LG() === 'bg' ? 'пълен замах → раздел Запис' : 'full swing → Record tab') : r.error ? 'error: ' + X.esc(r.error) : r.saved ? X.esc(t.found(r.saved, r.view === 'overhead' ? t.viewO : t.viewF, r.ts)) + (r.marker ? ' · ' + t.marker : '') : t.noneFound}</div>`).join('')}
       ${saved ? '' : `<p class="small muted">${X.esc(t.tsHint)}</p>`}</div>`;
     if (saved) speakSession(true);
   };
@@ -604,7 +609,8 @@ export function initPutting(X) {
           for (let i = 0; i < best.list.length && !state.cancelled; i++) {
             const s = best.list[i];
             X.busy(`${label}${t.cutting(i + 1, best.list.length)}`, (i + 0.5) / best.list.length, cancel);
-            const a = Math.max(0, s.times.address - 0.6 * r.ts), b = Math.min(dur, s.times.finish + 0.6 * r.ts);
+            const whole = dur <= 12 && best.list.length === 1;
+            const a = whole ? 0 : Math.max(0, s.times.address - 0.6 * r.ts), b = whole ? dur : Math.min(dur, s.times.finish + 0.6 * r.ts);
             const clip = await cutClip(v, a, b, { quality: S.quality });
             const fr = faceFrames.filter(f => f.t >= a - 0.05 && f.t <= b + 0.05).map(f => ({ t: +(f.t - a + clip.offset).toFixed(4), lm: f.lm }));
             const rec = await saveFaceOn({ blob: clip.blob, frames: fr, ar, ts: r.ts, source: 'import', fileName: file.name, fileDate: file.lastModified, start: Math.max(0, fr[0]?.t ?? 0) });
@@ -619,7 +625,9 @@ export function initPutting(X) {
             const res = pend[i], ts = res.ts || 1; r.ts = ts;
             if (Number.isFinite(res.metrics.faceAngle)) r.marker = true;
             X.busy(`${label}${t.cutting(i + 1, pend.length)}`, (i + 0.5) / pend.length, cancel);
-            const a = Math.max(0, res.seg.times.address - 1.0 * ts), b = Math.min(dur, res.seg.times.finish + 1.2 * ts);
+            // a short export (PuttMotion, PuttrLab: one putt, a few seconds) is kept whole: nothing is cut off
+            const whole = dur <= 12 && pend.length === 1;
+            const a = whole ? 0 : Math.max(0, res.seg.times.address - 1.0 * ts), b = whole ? dur : Math.min(dur, res.seg.times.finish + 1.2 * ts);
             const clip = await cutClip(v, a, b, { quality: S.quality });
             const rec = await saveOverhead({ blob: clip.blob, res, shift: clip.offset - a, ar, source: 'import', fileName: file.name, fileDate: file.lastModified });
             if (rec) { r.saved++; P.session.push(rec); P.lastId = rec.id; }

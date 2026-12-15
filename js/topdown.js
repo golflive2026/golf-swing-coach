@@ -420,11 +420,25 @@ export class OverheadStream {
     if (!this.ball) {
       if (t - this.lastCheck < 0.08 * tsGuess) return;
       this.lastCheck = t;
-      const b = findBall(gray, this.w, this.h, null, { expect: this.expectR, roi: this.roi });
-      if (b && this.cand && Math.hypot(b.x - this.cand.x, b.y - this.cand.y) < b.r * 0.4) {
-        // the ball must lie still for ~0.4 s before we watch it (not a white shoe passing by)
-        if (++this.cand.n >= 5) { this.ball = { x: b.x, y: b.y, r: b.r, since: t }; (this.log ||= []).push(['ball', +t.toFixed(2)]); this.ref = this._region(gray, this.ball); this.onBall && this.onBall(this.ball); }
-      } else this.cand = b ? { ...b, n: 1 } : null;
+      // every ball-like spot is followed; the first that lies still for 5 looks (~0.4 s) is the ball.
+      // (Following only the best one fails when two spots take turns being "best": ball and putter.)
+      const cs = findBallCandidates(gray, this.w, this.h, { expect: this.expectR, roi: this.roi, max: 6 });
+      const next = [], used = new Set();
+      for (const c of cs) {
+        const o = (this.cands || []).find(q => !used.has(q.id) && Math.hypot(q.x - c.x, q.y - c.y) < Math.max(q.r, c.r) * 0.5);
+        if (o) used.add(o.id);
+        next.push(o ? { x: c.x, y: c.y, r: (o.r * o.n + c.r) / (o.n + 1), n: o.n + 1, sc: (o.sc * o.n + c.score) / (o.n + 1), id: o.id } : { x: c.x, y: c.y, r: c.r, n: 1, sc: c.score, id: Math.random() });
+      }
+      for (const q of this.cands || []) if (q.n >= 2 && !next.some(z => z.id === q.id) && (q.miss || 0) < 2) next.push({ ...q, miss: (q.miss || 0) + 1 }); // one missed look is OK
+      for (const q of next) if (cs.some(c => Math.hypot(q.x - c.x, q.y - c.y) < q.r * 0.5)) q.miss = 0;
+      this.cands = next;
+      const ok = next.filter(q => q.n >= 5 && !q.miss).sort((p, q) => q.sc - p.sc);
+      if (ok.length) {
+        const b = ok[0];
+        this.ball = { x: b.x, y: b.y, r: b.r, since: t }; (this.log ||= []).push(['ball', +t.toFixed(2)]); this.ref = this._region(gray, this.ball); this.cands = [];
+        if (this.alts) this.altList = ok.slice(1).map(q => ({ x: q.x, y: q.y, r: q.r, n: q.n, since: t, ref: this._region(gray, q) }));
+        this.onBall && this.onBall(this.ball);
+      }
       return;
     }
     if (!this.pending) {
@@ -462,7 +476,7 @@ export class OverheadStream {
   flush() { if (this.pending) this._finish(); }
   _finish() {
     const F = this.frames, pk = this.pending.k, b = this.ball;
-    this.pending = null; this.ball = null; this.cand = null; this.altList = [];
+    this.pending = null; this.ball = null; this.cand = null; this.cands = []; this.altList = [];
     // start of the slice: the last frame where the ball was confirmed at rest, minus a little,
     // then back to the last quiet moment with the putter near the ball (address)
     let s0 = 0;

@@ -121,4 +121,19 @@ for (const slow of [1, 4]) {
     else console.log('    (without watching others:', st.putts.length, 'putts)');
   }
 }
+
+// the "best" ball-like spot takes turns (a blinking app dot vs the real ball): the ball must still be found
+{
+  const v = overheadPutt({ pre: 1.0, post: 1.2 }), W = v.w, H = v.h;
+  const st = new OverheadStream({ w: W, h: H, alts: true });
+  let lastT = -1, k = 0;
+  for (const f of v.frames) {
+    if (f.t - lastT < 1 / 31) continue; lastT = f.t; k++;
+    const g = new Uint8Array(f.gray);
+    if (k % 2) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ((x - 40) ** 2 + (y - 40) ** 2 <= 81) g[y * W + x] = 255;
+    st.push(f.t, g);
+  }
+  st.flush();
+  check('stream: best spot takes turns -> the ball is still found and the putt saved', st.putts.length === 1, `${st.putts.length} ${JSON.stringify(st.log)}`);
+}
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');
