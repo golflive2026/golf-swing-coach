@@ -475,7 +475,7 @@ export function initPutting(X) {
             if (lm) faceFrames.push({ t: mt, lm });
             bctx.clearRect(0, 0, bov.width, bov.height); if (lm) drawSkeleton(bctx, lm, bov.width, bov.height, { width: Math.max(3, bov.width / 200) });
           } else {
-            stream ||= new OverheadStream({ w, h, preferTs: state.preferTs, hand: S.hand, stimp: +S.stimp, reader, onPutt: res => pend.push(res) });
+            stream ||= new OverheadStream({ w, h, preferTs: state.preferTs, hand: S.hand, stimp: +S.stimp, reader, alts: true, onPutt: res => pend.push(res) });
             const g = grayOf(small, v);
             stream.push(mt, g, cropOf(v, stream.ball, w));
             bctx.clearRect(0, 0, bov.width, bov.height);

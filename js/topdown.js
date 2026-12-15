@@ -32,43 +32,88 @@ function components(mask, w, h, minArea = 4) {
 }
 
 // Bright, round blob = golf ball. Returns {x, y, r} in pixels or null.
-export function findBall(gray, w, h, near = null) {
+// Works when the ball touches other bright things: a drawn aim line through it (other apps' replays),
+// the putter head at address, a white mat line. Method: distance to the nearest dark pixel inside
+// the bright mask; the ball centre is a local peak of that distance (= its radius), and the ball
+// must be bright all round at 0.7 r and mostly dark just outside it.
+// opts.expect = radius seen before (px): other sizes are not this ball (white shoes, logos).
+export function findBallCandidates(gray, w, h, { expect = null, max = 8, strict = true } = {}) {
   let sum = 0, sum2 = 0;
   for (let i = 0; i < gray.length; i++) { sum += gray[i]; sum2 += gray[i] * gray[i]; }
   const mean = sum / gray.length, sd = Math.sqrt(Math.max(0, sum2 / gray.length - mean * mean));
   const thr = Math.max(165, Math.min(245, mean + 2.0 * sd));
-  const mask = new Uint8Array(w * h);
-  for (let i = 0; i < gray.length; i++) mask[i] = gray[i] >= thr ? 1 : 0;
-  let best = null, bestScore = -Infinity;
-  for (const c of components(mask, w, h, 5)) {
-    const bw = c.x1 - c.x0 + 1, bh = c.y1 - c.y0 + 1;
-    const aspect = Math.min(bw, bh) / Math.max(bw, bh);
-    const fill = c.n / (Math.PI * (Math.max(bw, bh) / 2) ** 2);
-    if (aspect < 0.6 || fill < 0.5 || fill > 1.3) continue;
-    if (Math.max(bw, bh) > Math.min(w, h) * 0.25) continue; // too big to be a ball
-    // round, not square: bright at 0.7 r in every direction, not bright at 1.2 r (a square's corners are)
-    const rr = Math.sqrt(c.n / Math.PI); let inside = 0, outside = 0;
-    for (let j = 0; j < 16; j++) {
-      const a = j * Math.PI / 8, ca = Math.cos(a), sa = Math.sin(a);
-      const xi = Math.round(c.cx + ca * rr * 0.7), yi = Math.round(c.cy + sa * rr * 0.7), xo = Math.round(c.cx + ca * (rr * 1.2 + 0.8)), yo = Math.round(c.cy + sa * (rr * 1.2 + 0.8));
-      if (xi >= 0 && yi >= 0 && xi < w && yi < h && mask[yi * w + xi]) inside++;
-      if (xo < 0 || yo < 0 || xo >= w || yo >= h || !mask[yo * w + xo]) outside++;
-    }
-    if (inside < 14 || outside < 14) continue;
-    let score = aspect + Math.min(1, fill) + Math.log(c.n) * 0.3;
-    if (near) score -= Math.hypot(c.cx - near.x, c.cy - near.y) / (near.r * 4);
-    if (score > bestScore) { bestScore = score; best = { x: c.cx, y: c.cy, r: Math.sqrt(c.n / Math.PI), n: c.n }; }
+  const N = w * h, mask = new Uint8Array(N);
+  for (let i = 0; i < N; i++) mask[i] = gray[i] >= thr ? 1 : 0;
+  // chamfer 3-4 distance to the nearest dark pixel (outside the image counts as dark)
+  const BIG = 30000, d = new Uint16Array(N);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x; if (!mask[i]) { d[i] = 0; continue; }
+    if (x === 0 || y === 0 || x === w - 1 || y === h - 1) { d[i] = 3; continue; }
+    d[i] = Math.min(BIG, d[i - 1] + 3, d[i - w] + 3, d[i - w - 1] + 4, d[i - w + 1] + 4);
   }
-  return best;
+  for (let y = h - 2; y > 0; y--) for (let x = w - 2; x > 0; x--) {
+    const i = y * w + x; if (!mask[i]) continue;
+    d[i] = Math.min(d[i], d[i + 1] + 3, d[i + w] + 3, d[i + w + 1] + 4, d[i + w - 1] + 4);
+  }
+  const maxR = Math.min(w, h) * 0.125, at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h) ? 0 : mask[Math.round(y) * w + Math.round(x)];
+  const cands = [];
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x, v = d[i];
+    if (v < 6) continue; // radius below 2 px: too small to be sure
+    if (v < d[i - 1] || v < d[i + 1] || v < d[i - w] || v < d[i + w] || v < d[i - w - 1] || v < d[i - w + 1] || v < d[i + w - 1] || v < d[i + w + 1]) continue;
+    const r = v / 3 + 0.5;
+    if (r > maxR) continue;
+    if (expect && (r < expect * 0.6 || r > expect * 1.6)) continue;
+    if (cands.some(c => Math.abs(c.x - x) <= c.r && Math.abs(c.y - y) <= c.r)) continue; // same plateau
+    // round: bright at 0.7 r in all 16 directions; dark just outside in at least 11 of 16
+    // (the putter, a drawn line or a mat line may touch the ball on a few sides)
+    const ro = r * 1.3 + 1;
+    if (x - ro < 0 || y - ro < 0 || x + ro >= w || y + ro >= h) continue; // cut by the picture edge
+    let inside = 0, outside = 0; const lit = [];
+    for (let j = 0; j < 16; j++) {
+      const ang = j * Math.PI / 8, ca = Math.cos(ang), sa = Math.sin(ang);
+      if (at(x + ca * r * 0.7, y + sa * r * 0.7)) inside++;
+      const b = at(x + ca * ro, y + sa * ro); lit.push(b); if (!b) outside++;
+    }
+    // bright on two opposite sides more than once = a long shape (shoe, sock, club grip), not a ball
+    // with a thin line through it (that is one opposite pair)
+    let pairs = 0; for (let j = 0; j < 8; j++) if (lit[j] && lit[j + 8]) pairs++;
+    if (inside < (strict ? 15 : 13) || outside < (strict ? 11 : 9) || (strict && pairs >= 2)) continue;
+    // a ball's distance peak is a cone; a long shape has a ridge: the distance stays high on BOTH
+    // sides along its length
+    const dAt = (a) => { const xx = Math.round(x + Math.cos(a) * r * 0.5), yy = Math.round(y + Math.sin(a) * r * 0.5); return xx < 0 || yy < 0 || xx >= w || yy >= h ? 0 : d[yy * w + xx]; };
+    let ridge = false; for (let j = 0; j < 8 && !ridge; j++) { const a = j * Math.PI / 8; if (dAt(a) >= v * 0.7 && dAt(a + Math.PI) >= v * 0.7) ridge = true; }
+    if (ridge && strict) continue; // (a rolling ball can be a short streak: allowed when following it)
+    // centre: centroid of the bright pixels within r (sub-pixel; lines through the ball cancel out)
+    let n = 0, sx = 0, sy = 0, na = 0; const R = Math.ceil(r + 1.5);
+    for (let yy = y - R; yy <= y + R; yy++) for (let xx = x - R; xx <= x + R; xx++) {
+      if (xx < 0 || yy < 0 || xx >= w || yy >= h || !mask[yy * w + xx]) continue;
+      const q = (xx - x) ** 2 + (yy - y) ** 2;
+      if (q <= (r + 1.5) ** 2) na++;
+      if (q <= r * r) { n++; sx += xx; sy += yy; }
+    }
+    // radius from the bright area (finer than the distance steps); a line through the ball adds a little, so cap it
+    const ra = Math.min(r * 1.2, Math.max(r * 0.85, Math.sqrt(na / Math.PI)));
+    cands.push({ x: n ? sx / n : x, y: n ? sy / n : y, r: ra, n: na, score: 2 * outside / 16 + inside / 16 + Math.log(na + 1) * 0.1 }); // round and free first, size counts little
+  }
+  cands.sort((p, q) => q.score - p.score);
+  return cands.slice(0, max);
+}
+export function findBall(gray, w, h, near = null, opts = {}) {
+  const c = findBallCandidates(gray, w, h, { expect: opts.expect || (near && near.r) || null, strict: !near });
+  if (!c.length) return null;
+  let best = c[0];
+  if (near) { let bs = -Infinity; for (const b of c) { const sc = b.score - Math.hypot(b.x - near.x, b.y - near.y) / (near.r * 4); if (sc > bs) { bs = sc; best = b; } } }
+  return { x: best.x, y: best.y, r: best.r, n: best.n };
 }
 
 const median = a => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
 
 // frames: [{t, gray}] all w x h. Returns tracking + putt segmentation + metrics.
-export function analyzeOverhead(frames, w, h, { ts = 1, hand = 'R', stimp = 10, marker = null } = {}) {
+export function analyzeOverhead(frames, w, h, { ts = 1, hand = 'R', stimp = 10, marker = null, ball: known = null } = {}) {
   const n = frames.length;
   if (n < 8) return { ok: false, reason: 'too few frames' };
-  const ball = findBall(frames[0].gray, w, h);
+  const ball = known || findBall(frames[0].gray, w, h);
   const r = ball ? ball.r : Math.min(w, h) / 40;
   const cx0 = ball ? ball.x : w / 2, cy0 = ball ? ball.y : h / 2;
   const R = Math.min(Math.max(w, h), r * 30); // region of interest around the ball
@@ -343,8 +388,8 @@ export function pickOverheadTs(videoTotal, prefer = null) {
 // push(t, gray, crop) for each frame. A putt is analysed ~1 s (real) after the ball starts to roll.
 // crop (optional) = {gray, w, h, x0, y0, s}: a sharper cut-out near the ball for the marker reader.
 export class OverheadStream {
-  constructor({ w, h, ts = null, preferTs = null, hand = 'R', stimp = 10, maxFrames = 600, reader = null, onPutt = null, onBall = null }) {
-    Object.assign(this, { w, h, fixedTs: ts, preferTs, hand, stimp, maxFrames, reader, onPutt, onBall });
+  constructor({ w, h, ts = null, preferTs = null, hand = 'R', stimp = 10, maxFrames = 600, reader = null, onPutt = null, onBall = null, alts = false }) {
+    Object.assign(this, { w, h, fixedTs: ts, preferTs, hand, stimp, maxFrames, reader, onPutt, onBall, alts });
     this.frames = []; this.ball = null; this.cand = null; this.lastCheck = -1e9; this.ref = null; this.pending = null; this.putts = [];
   }
   _region(gray, b) {
@@ -361,16 +406,42 @@ export class OverheadStream {
     if (!this.ball) {
       if (t - this.lastCheck < 0.08 * tsGuess) return;
       this.lastCheck = t;
-      const b = findBall(gray, this.w, this.h);
+      const b = findBall(gray, this.w, this.h, null, { expect: this.expectR });
       if (b && this.cand && Math.hypot(b.x - this.cand.x, b.y - this.cand.y) < b.r * 0.4) {
-        if (++this.cand.n >= 3) { this.ball = { x: b.x, y: b.y, r: b.r, since: t }; (this.log ||= []).push(['ball', +t.toFixed(2)]); this.ref = this._region(gray, this.ball); this.onBall && this.onBall(this.ball); }
+        // the ball must lie still for ~0.4 s before we watch it (not a white shoe passing by)
+        if (++this.cand.n >= 5) { this.ball = { x: b.x, y: b.y, r: b.r, since: t }; (this.log ||= []).push(['ball', +t.toFixed(2)]); this.ref = this._region(gray, this.ball); this.onBall && this.onBall(this.ball); }
       } else this.cand = b ? { ...b, n: 1 } : null;
       return;
     }
     if (!this.pending) {
       const cur = this._region(gray, this.ball); let d = 0;
       for (let i = 0; i < cur.length; i++) d += Math.abs(cur[i] - this.ref[i]);
-      if (cur.length && d / cur.length > 40) { this.pending = { t, k: F.length - 1 }; (this.log ||= []).push(['roll', +t.toFixed(2)]); }
+      if (cur.length && d / cur.length > 40) { this.pending = { t, k: F.length - 1 }; (this.log ||= []).push(['roll', +t.toFixed(2)]); return; }
+      // imports: other round, still, bright things may be the real ball (app logos, mat dots, a
+      // second ball). Watch them too; the one that rolls away is the ball.
+      if (this.alts) {
+        if (t - (this.altT ?? -1e9) >= 0.25 * tsGuess) {
+          this.altT = t;
+          const seen = findBallCandidates(gray, this.w, this.h, { expect: this.expectR, max: 6 }).filter(c => Math.hypot(c.x - this.ball.x, c.y - this.ball.y) > this.ball.r * 2);
+          const next = [];
+          for (const c of seen) {
+            const old = (this.altList || []).find(a => Math.hypot(a.x - c.x, a.y - c.y) < c.r * 0.4);
+            next.push(old ? { ...old, n: old.n + 1 } : { x: c.x, y: c.y, r: c.r, n: 1, since: t, ref: this._region(gray, c) });
+          }
+          // keep a watched one that is covered or gone right now: that may be the stroke
+          for (const a of this.altList || []) if (a.n >= 3 && !next.includes(a) && !next.some(q => q.since === a.since)) next.push({ ...a, miss: (a.miss || 0) + 1 });
+          this.altList = next.filter(a => (a.miss || 0) < 8).slice(0, 8);
+        }
+        for (const a of this.altList || []) {
+          if (a.n < 3) continue;
+          const cur2 = this._region(gray, a); let d2 = 0;
+          for (let i = 0; i < cur2.length; i++) d2 += Math.abs(cur2[i] - a.ref[i]);
+          if (cur2.length && d2 / cur2.length > 40) {
+            this.ball = { x: a.x, y: a.y, r: a.r, since: a.since }; this.ref = a.ref; this.altList = [];
+            this.pending = { t, k: F.length - 1 }; (this.log ||= []).push(['roll*', +t.toFixed(2)]); return;
+          }
+        }
+      }
       return;
     }
     if (t - this.pending.t >= 1.0 * tsGuess) this._finish();
@@ -378,15 +449,16 @@ export class OverheadStream {
   flush() { if (this.pending) this._finish(); }
   _finish() {
     const F = this.frames, pk = this.pending.k, b = this.ball;
-    this.pending = null; this.ball = null; this.cand = null;
+    this.pending = null; this.ball = null; this.cand = null; this.altList = [];
     // start of the slice: the last frame where the ball was confirmed at rest, minus a little,
     // then back to the last quiet moment with the putter near the ball (address)
     let s0 = 0;
     for (let k = pk - 1; k > 0; k--) if (F[k].t < b.since - 1e-9) { s0 = k; break; }
     const slice = F.slice(Math.max(0, s0 - 2));
-    let res = analyzeOverhead(slice, this.w, this.h, { ts: 1, hand: this.hand, stimp: this.stimp });
+    const known = { x: b.x, y: b.y, r: b.r };
+    let res = analyzeOverhead(slice, this.w, this.h, { ts: 1, hand: this.hand, stimp: this.stimp, ball: known });
     let ts = this.fixedTs || 1;
-    if (res.ok && !this.fixedTs) { ts = pickOverheadTs(res.metrics.totalTime, this.preferTs); if (ts !== 1) res = analyzeOverhead(slice, this.w, this.h, { ts, hand: this.hand, stimp: this.stimp }); }
+    if (res.ok && !this.fixedTs) { ts = pickOverheadTs(res.metrics.totalTime, this.preferTs); if (ts !== 1) res = analyzeOverhead(slice, this.w, this.h, { ts, hand: this.hand, stimp: this.stimp, ball: known }); }
     if (res.ok && this.reader) {
       const rd = this.reader;
       addMarkerFace(res, slice, (g, w, h, roi) => {
@@ -395,7 +467,19 @@ export class OverheadStream {
         return rd(c.gray, c.w, c.h, roi ? { x: (roi.x - c.x0) * c.s, y: (roi.y - c.y0) * c.s, half: roi.half * c.s } : null);
       });
     }
+    // the ball must really have left its spot: something only passed over it (a foot, the putter
+    // at address, a shadow) when the ball is still there at the end
+    if (res.ok) {
+      const last = slice[slice.length - 1].gray, still = findBall(last, this.w, this.h, b);
+      const rolled = (res.ballTrack || []).some(p => Math.hypot(p.x * this.w - b.x, p.y * this.h - b.y) > b.r * 1.5);
+      if (still && Math.hypot(still.x - b.x, still.y - b.y) < b.r * 0.5 && !rolled) {
+        res = { ok: false, reason: 'ball did not move' };
+        // keep watching the same ball
+        this.ball = { ...b, since: slice[slice.length - 1].t }; this.ref = this._region(last, this.ball);
+      }
+    }
     if (!res.ok) (this.fails ||= []).push({ t: this.frames[pk]?.t, reason: res.reason, n: slice.length });
+    if (res.ok) this.expectR = this.expectR ? this.expectR * 0.7 + b.r * 0.3 : b.r;
     if (res.ok) {
       res.ts = ts; res.t0 = slice[0].t; res.t1 = slice[slice.length - 1].t;
       this.putts.push(res); this.onPutt && this.onPutt(res, slice);
