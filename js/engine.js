@@ -445,7 +445,23 @@ export function analyze(frames, ar, seg, { hand = 'R' } = {}) {
       m.hipsTowardBall = (I.hp.x - A.hp.x) * bdir / T;
       if (ok(seen(a, LM.nose) && seen(imp, LM.nose), 'head toward ball (head not in view)')) m.headTowardBall = (I.nose.x - A.nose.x) * bdir / T;
     } else skipped.push('early extension / shank checks (address not filmed)');
+    // HAND PATH (coaches' check, P6 "delivery"): on the way down the hands must come in close to the
+    // body and pass the trail pocket. Gap hands–hips at delivery vs at address: < 1 = closer.
+    if (hasA && seg.halfDown != null) {
+      const D = mids(seg.halfDown);
+      const gapA = (A.hands.x - A.hp.x) * bdir / T, gapD = (D.hands.x - D.hp.x) * bdir / T;
+      if (gapA > 0.1) m.handsBodyDelivery = gapD / gapA;
+      // downswing path vs backswing path at the same hand heights (+ = outside = over the top)
+      const tk = seg.takeaway ?? a, xs = [];
+      const xAt = (k0, k1, y) => { for (let k = k0; k < k1; k++) { const p = mids(k).hands, q = mids(k + 1).hands; if ((p.y - y) * (q.y - y) <= 0 && p.y !== q.y) return p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y); } return null; };
+      const yA = A.hands.y, yT = TP.hands.y;
+      for (const f of [0.3, 0.5, 0.7]) { const y = yA + (yT - yA) * f, xb = xAt(tk, top, y), xd = xAt(top, imp, y); if (xb != null && xd != null) xs.push((xd - xb) * bdir / T); }
+      if (xs.length >= 2) m.handPathGap = xs.reduce((q, v) => q + v, 0) / xs.length;
+    }
   }
+  // transition: share of the downswing time spent from the top to the delivery position.
+  // A throw from the top ("hit from the top") gets there very fast.
+  if (seg.halfDown != null && seg.times.halfDown != null && seg.times.impact > seg.times.top) m.transitionShare = (seg.times.halfDown - seg.times.top) / (seg.times.impact - seg.times.top);
   for (const k of Object.keys(m)) if (!Number.isFinite(m[k])) delete m[k];
   return { view, metrics: m, partial, skipped };
 }
@@ -475,6 +491,9 @@ export const METRICS = {
   trailKneeTop: { label: 'Trail knee at top', unit: '°', ideal: [140, 170], dp: 0 },
   hipsTowardBall: { label: 'Hips toward ball at impact', unit: 'torso', ideal: [-0.1, 0.07], dp: 2 },
   handsOutImpact: { label: 'Hands out toward ball', unit: 'torso', ideal: [-0.1, 0.18], dp: 2 },
+  handsBodyDelivery: { label: 'Hands to body on the way down', unit: '×', ideal: [0.4, 0.85], dp: 2 },
+  handPathGap: { label: 'Downswing hand path vs backswing', unit: 'torso', ideal: [-0.3, 0.05], dp: 2 },
+  transitionShare: { label: 'Start of the downswing (share of time)', unit: '%', ideal: [0.55, 0.85], dp: 0 },
   headTowardBall: { label: 'Head toward ball at impact', unit: 'torso', ideal: [-0.1, 0.08], dp: 2 },
   headHeightTop: { label: 'Head drop at top', unit: 'torso', ideal: [-0.08, 0.1], dp: 2 },
 };

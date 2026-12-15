@@ -85,6 +85,16 @@ export const FAULTS = [
     shank: true,
   },
   {
+    id: 'hands_away', area: 'Downswing', priority: 1.5, view: 'down-the-line',
+    severity: m => ramp(m.handsBodyDelivery, 0.78, 1.02), // estimate; to be refined with coach-reviewed swings
+    shank: true,
+  },
+  {
+    id: 'over_the_top', area: 'Downswing', priority: 2, view: 'down-the-line',
+    severity: m => ramp(m.handPathGap, 0.05, 0.2),
+    shank: true,
+  },
+  {
     id: 'head_toward_ball', area: 'Downswing', priority: 2, view: 'down-the-line',
     severity: m => ramp(m.headTowardBall, 0.08, 0.2),
     shank: true,

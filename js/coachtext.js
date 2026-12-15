@@ -88,7 +88,8 @@ export const say = (lang, key, ...a) => { const v = (S[lang] || S.en)[key] ?? S.
 // Average body proportions: shoulder-joint width ~0.21 x height, shoulder-to-hip ~0.29 x height.
 const KIND = {
   sw: ['headSwayTop', 'hipSwayTop', 'hipShiftImpact', 'headImpact', 'finishBalance'],
-  torso: ['backswingLength', 'headHeightImpact', 'handsReach', 'hipsTowardBall', 'handsOutImpact', 'headTowardBall', 'headHeightTop'],
+  torso: ['backswingLength', 'headHeightImpact', 'handsReach', 'hipsTowardBall', 'handsOutImpact', 'headTowardBall', 'headHeightTop', 'handPathGap'],
+  pct: ['handsBodyDelivery', 'transitionShare'],
   deg: ['shoulderTurn', 'hipTurn', 'xFactor', 'spineAddress', 'spineImpact', 'postureLoss', 'kneeFlex', 'trailKneeTop'],
   s: ['backswingTime', 'downswingTime', 'pauseTop'],
   ratio: ['tempo'],
@@ -102,22 +103,23 @@ export function toUnits(key, v, heightCm = 178) {
   if (kind === 'deg') return { v, unit: '°' };
   if (kind === 's') return { v, unit: 's' };
   if (kind === 'ratio') return { v, unit: ':1' };
+  if (kind === 'pct') return { v: v * 100, unit: '%' };
   return { v, unit: '×' };
 }
 const UNIT_WORDS = {
-  en: { cm: 'centimetres', '°': 'degrees', s: 'seconds', ':1': 'to 1', '×': 'times your shoulder width' },
-  bg: { cm: 'сантиметра', '°': 'градуса', s: 'секунди', ':1': 'към 1', '×': 'пъти ширината на раменете' },
+  en: { cm: 'centimetres', '°': 'degrees', s: 'seconds', ':1': 'to 1', '×': 'times your shoulder width', '%': 'percent' },
+  bg: { cm: 'сантиметра', '°': 'градуса', s: 'секунди', ':1': 'към 1', '×': 'пъти ширината на раменете', '%': 'процента' },
 };
 // display: "9 cm", speech: "9 centimetres"; abs = drop sign (direction is said in words)
 export function fmtMetric(key, v, { heightCm = 178, lang = 'en', speech = false, abs = false } = {}) {
   const u = toUnits(key, v, heightCm);
   let x = abs ? Math.abs(u.v) : u.v;
-  const dp = u.unit === 'cm' || u.unit === '°' ? 0 : u.unit === 's' ? (Math.abs(x) < 1 ? 2 : 1) : 1;
+  const dp = u.unit === 'cm' || u.unit === '°' || u.unit === '%' ? 0 : u.unit === 's' ? (Math.abs(x) < 1 ? 2 : 1) : 1;
   let txt = x.toFixed(dp);
   if (lang === 'bg') txt = txt.replace('.', ',');
   if (speech) return `${txt} ${(UNIT_WORDS[lang] || UNIT_WORDS.en)[u.unit]}`;
   const unit = lang === 'bg' ? ({ cm: 'см', s: 'с' }[u.unit] || u.unit) : u.unit;
-  return u.unit === ':1' ? `${txt}:1` : u.unit === '×' ? `${txt}×` : `${txt}${u.unit === '°' ? '°' : ' ' + unit}`;
+  return u.unit === ':1' ? `${txt}:1` : u.unit === '×' ? `${txt}×` : u.unit === '%' ? `${txt}%` : `${txt}${u.unit === '°' ? '°' : ' ' + unit}`;
 }
 export function fmtIdeal(key, { heightCm = 178, lang = 'en' } = {}) {
   const m = METRICS[key]; if (!m) return '';
@@ -151,6 +153,9 @@ export const METRIC_TEXT = {
     trailKneeTop: ['Back knee at the top', 'Keep some bend in your back knee. Straight = posture lost.'],
     hipsTowardBall: ['Hips toward ball (impact)', 'How far your hips move toward the ball by impact. The main shank check.'],
     handsOutImpact: ['Hands out at impact', 'How much further from your body your hands are at impact than at address. Shank check.'],
+    handsBodyDelivery: ['Hands close to the body on the way down', 'How far your hands are from your body halfway down, compared with address. 100% = as far as at address. Good: well under 100%: the hands come in and pass the back pocket.'],
+    handPathGap: ['Downswing path vs backswing path', 'Where your hands come down, compared with where they went up. Plus = further out (over the top). Good: the same line or a little inside.'],
+    transitionShare: ['Start of the downswing', 'How much of the downswing time you use from the top to halfway down. Little = you throw the club from the top. Good: most of the time, a smooth start.'],
     headTowardBall: ['Head toward ball (impact)', 'Head move toward the ball. It shows weight going onto your toes.'],
     headHeightTop: ['Head drop at the top', 'How much your head goes down in the backswing. Plus = down.'],
   },
@@ -178,6 +183,9 @@ export const METRIC_TEXT = {
     trailKneeTop: ['Задно коляно горе', 'Задното коляно остава леко свито. Право = загуба на стойката.'],
     hipsTowardBall: ['Таз към топката (удар)', 'Колко тазът тръгва към топката до удара. Основната проверка за шанк.'],
     handsOutImpact: ['Ръце навън при удара', 'Колко по-далече от тялото са ръцете при удара спрямо стойката. Проверка за шанк.'],
+    handsBodyDelivery: ['Ръцете близо до тялото надолу', 'Колко далече от тялото са ръцете по средата на замаха надолу, спрямо стойката. 100% = колкото при стойката. Добре: много под 100%: ръцете влизат навътре и минават покрай задния джоб.'],
+    handPathGap: ['Път на ръцете надолу спрямо нагоре', 'Къде слизат ръцете спрямо там, където са се качили. Плюс = по-навън (отгоре-навън). Добре: по същата линия или малко навътре.'],
+    transitionShare: ['Началото на замаха надолу', 'Колко от времето надолу отива от горе до средата. Малко = хвърляте стика отгоре. Добре: повечето време, плавно начало.'],
     headTowardBall: ['Глава към топката (удар)', 'Движение на главата към топката. Показва тежест на пръстите.'],
     headHeightTop: ['Спадане на главата горе', 'Колко главата слиза при замаха назад. Плюс = надолу.'],
   },
@@ -200,6 +208,8 @@ const NARR = {
     pauseTop: { pos: 'top', good: 'Smooth change of direction at the top.', hi: 'Your hands stop at the top for {v}. Keep the motion flowing.' },
     hipsTowardBall: { pos: 'impact', good: 'Your hips stay back at impact. Good, no early extension.', lo: 'Your hips stay back at impact. Good.', hi: 'Your hips move {v} toward the ball by impact. This is the main cause of shanks.' },
     postureLoss: { pos: 'impact', good: 'You keep your posture through impact.', lo: 'You keep your posture through impact.', hi: 'You stand up {v} between address and impact.' },
+    handsBodyDelivery: { pos: 'halfDown', good: 'On the way down your hands come in close to your body. Good.', hi: 'On the way down your hands stay far from your body ({v} of the address gap). They do not pass your back pocket.' },
+    handPathGap: { pos: 'halfDown', good: 'Your hands come down on or inside the way they went up. Good.', hi: 'Your hands come down {v} further out than they went up. That is over the top.' },
     handsOutImpact: { pos: 'impact', good: 'Your hands come back close to your body.', lo: 'Your hands come back close to your body.', hi: 'Your hands are {v} further out at impact than at address. That is shank risk.' },
     headTowardBall: { pos: 'impact', hi: 'Your head moves {v} toward the ball. Your weight goes onto your toes.' },
     hipShiftImpact: { pos: 'impact', good: 'Your weight moves onto your front side. Good.', lo: 'Your weight stays back at impact.', hi: 'Your hips slide {v} toward the target. That is too much slide.' },
@@ -219,6 +229,8 @@ const NARR = {
     pauseTop: { pos: 'top', good: 'Плавна смяна на посоката горе.', hi: 'Ръцете спират горе за {v}. Движението трябва да тече.' },
     hipsTowardBall: { pos: 'impact', good: 'Тазът остава назад при удара. Добре, няма ранно изправяне.', lo: 'Тазът остава назад при удара. Добре.', hi: 'Тазът тръгва {v} към топката до удара. Това е основната причина за шанк.' },
     postureLoss: { pos: 'impact', good: 'Запазвате наклона си през удара.', lo: 'Запазвате наклона си през удара.', hi: 'Изправяте се с {v} от стойката до удара.' },
+    handsBodyDelivery: { pos: 'halfDown', good: 'По пътя надолу ръцете влизат близо до тялото. Добре.', hi: 'По пътя надолу ръцете остават далече от тялото ({v} от разстоянието при стойката). Не минават покрай задния джоб.' },
+    handPathGap: { pos: 'halfDown', good: 'Ръцете слизат по пътя, по който са се качили, или навътре. Добре.', hi: 'Ръцете слизат {v} по-навън, отколкото са се качили. Това е отгоре-навън.' },
     handsOutImpact: { pos: 'impact', good: 'Ръцете се връщат близо до тялото.', lo: 'Ръцете се връщат близо до тялото.', hi: 'При удара ръцете са {v} по-навън, отколкото при стойката. Това е риск от шанк.' },
     headTowardBall: { pos: 'impact', hi: 'Главата се мести {v} към топката. Тежестта отива на пръстите.' },
     hipShiftImpact: { pos: 'impact', good: 'Тежестта отива на предната страна. Добре.', lo: 'Тежестта остава назад при удара.', hi: 'Тазът се плъзга {v} към целта. Това е твърде много плъзгане.' },
@@ -238,6 +250,7 @@ export const FAULT_LINK = {
   stop_start: ['top', ['pauseTop', 'tempo']], rushed_backswing: ['rhythm', ['backswingTime']], rushed_transition: ['rhythm', ['tempo']],
   early_extension: ['impact', ['hipsTowardBall', 'postureLoss']], stand_up: ['impact', ['postureLoss']],
   hands_out: ['impact', ['handsOutImpact']], head_toward_ball: ['impact', ['headTowardBall']],
+  hands_away: ['halfDown', ['handsBodyDelivery', 'handsOutImpact']], over_the_top: ['halfDown', ['handPathGap']],
   head_dip: ['impact', ['headHeightImpact']], head_lift: ['impact', ['headHeightImpact']],
   hanging_back: ['impact', ['hipShiftImpact']], lunging: ['impact', ['headImpact']], poor_finish: ['finish', ['finishBalance']],
 };
@@ -295,7 +308,7 @@ export function narrate(rec, { lang = 'en', heightCm = 178 } = {}) {
 export function coachSummary(rec, { lang = 'en', heightCm = 178 } = {}) {
   const metrics = rec.metrics || {}, faults = rec.faults || [];
   const linked = new Set(faults.flatMap(f => (FAULT_LINK[f.id] || [0, []])[1]));
-  const pref = ['hipsTowardBall', 'handsOutImpact', 'postureLoss', 'tempo', 'headSwayTop', 'hipSwayTop', 'spineAddress', 'backswingLength', 'finishBalance', 'kneeFlex', 'handsReach', 'stanceWidth', 'hipShiftImpact', 'pauseTop', 'shoulderTurn'];
+  const pref = ['hipsTowardBall', 'handsBodyDelivery', 'handsOutImpact', 'handPathGap', 'postureLoss', 'tempo', 'headSwayTop', 'hipSwayTop', 'spineAddress', 'backswingLength', 'finishBalance', 'kneeFlex', 'handsReach', 'stanceWidth', 'hipShiftImpact', 'pauseTop', 'shoulderTurn'];
   const good = pref.filter(k => Number.isFinite(metrics[k]) && !linked.has(k) && metricStatus(k, metrics[k]) === 'good')
     .map(k => sentence(k, metrics[k], lang, heightCm, 'good')).filter(Boolean).slice(0, 2);
   const top = faults[0];
@@ -372,7 +385,7 @@ const R = {
     readIntro: 'Ето пълния ви доклад от треньора.',
   },
 };
-const SHANK_CHAIN = ['early_extension', 'stand_up', 'hands_out', 'head_toward_ball', 'too_close', 'too_far'];
+const SHANK_CHAIN = ['early_extension', 'hands_away', 'stand_up', 'hands_out', 'over_the_top', 'head_toward_ball', 'too_close', 'too_far'];
 const PHASE_ORDER = ['address', 'top', 'rhythm', 'impact', 'finish'];
 
 export function medianMetrics(swings) {

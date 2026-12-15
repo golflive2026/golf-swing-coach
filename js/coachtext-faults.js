@@ -358,6 +358,56 @@ export const FAULT_TEXT = {
       drill: 'Упражнение със стол. Сложете стол или голф чантата така, че да докосва седалището при стойката. Удряйте половин замахи. Останете в допир през удара. Петнадесет пъти.',
     },
   },
+  hands_away: {
+    en: {
+      title: 'Your hands go down far from your body (not past your back pocket)',
+      cue: 'Back elbow to the back pocket. Hands close.',
+      why: 'From the top your hands and arms start first. They go down far from your body, out toward the ball. Your hips turn a little, but the hands do not come in. Then the club comes from outside and the neck of the club can hit the ball. Good players bring the hands down close: they pass in front of the back pocket.',
+      steps: [
+        'At the top, let your back elbow drop down to your side first.',
+        'Feel your hands fall straight down, close to your back pocket.',
+        'Only then turn your chest to the target.',
+        'Keep your grip and arms soft. Hard arms throw the club out.',
+      ],
+      drill: 'Pocket drill. Do slow swings without a ball. Stop halfway down: your hands must be in front of your back pocket, a hand-width from your leg. Do 10. Then hit half shots with the same feeling. Also: put a headcover 3 cm outside the ball and do not touch it.',
+    },
+    bg: {
+      title: 'Ръцете слизат далече от тялото (не минават покрай задния джоб)',
+      cue: 'Задният лакът към задния джоб. Ръцете близо.',
+      why: 'От горе ръцете тръгват първи. Те слизат далече от тялото, навън към топката. Тазът се завърта малко, но ръцете не влизат навътре. Тогава стикът идва отвън и шийката може да удари топката. Добрите играчи свалят ръцете близо до тялото: те минават пред задния джоб.',
+      steps: [
+        'Горе оставете първо задния лакът да падне до тялото.',
+        'Усетете как ръцете падат право надолу, близо до задния джоб.',
+        'Едва след това завъртете гърдите към целта.',
+        'Хватът и ръцете са меки. Твърдите ръце хвърлят стика навън.',
+      ],
+      drill: 'Упражнение „джоб“. Направете бавни замахи без топка. Спрете по средата надолу: ръцете трябва да са пред задния джоб, на една длан от крака. Направете 10. После половин удари със същото усещане. И още: сложете калъф на 3 см отвъд топката и не го докосвайте.',
+    },
+  },
+  over_the_top: {
+    en: {
+      title: 'Your hands come down outside the way they went up (over the top)',
+      cue: 'Drop first, then turn.',
+      why: 'From the top your shoulders and arms turn first. The hands come down further out than they went up. The club comes from outside to inside. This gives slices, pulls and, with the face open, shanks. It is the most common fault of high-handicap golfers.',
+      steps: [
+        'Start the downswing with the lower body. Let the arms drop.',
+        'Keep your back to the target a moment longer.',
+        'Feel that the hands come down under the way they went up.',
+      ],
+      drill: 'Stick behind the trail foot. Put a stick or club on the ground behind your back foot at 45°. On the way down, bring your hands down along it. 10 slow swings, then half shots.',
+    },
+    bg: {
+      title: 'Ръцете слизат по-навън, отколкото са се качили (отгоре-навън)',
+      cue: 'Първо падане, после завъртане.',
+      why: 'От горе раменете и ръцете се завъртат първи. Ръцете слизат по-навън, отколкото са се качили. Стикът идва отвън навътре. Това дава слайс, издърпан удар и при отворено лице шанк. Това е най-честата грешка при голфърите с висок хендикап.',
+      steps: [
+        'Започнете замаха надолу с долната част на тялото. Оставете ръцете да паднат.',
+        'Задържете гърба към целта още миг.',
+        'Усетете, че ръцете слизат под пътя, по който са се качили.',
+      ],
+      drill: 'Пръчка зад задния крак. Сложете пръчка или стик на земята зад задния крак под 45°. Надолу свалете ръцете покрай нея. 10 бавни замаха, после половин удари.',
+    },
+  },
   hands_out: {
     en: {
       title: 'Your hands move out toward the ball',

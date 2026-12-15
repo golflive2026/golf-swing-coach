@@ -28,13 +28,13 @@ const viewShort = v => v === 'face-on' ? 'FACE-ON' : 'DTL';
 // which position best shows each fault
 const FAULT_PHASE = {
   sway: 'top', reverse_pivot: 'top', restricted_turn: 'top', restricted_hips: 'top', short_backswing: 'top',
-  early_extension: 'impact', hands_out: 'impact', head_toward_ball: 'impact', stand_up: 'impact', head_dip: 'impact', head_lift: 'impact',
+  early_extension: 'impact', hands_away: 'halfDown', over_the_top: 'halfDown', hands_out: 'impact', head_toward_ball: 'impact', stand_up: 'impact', head_dip: 'impact', head_lift: 'impact',
   hanging_back: 'impact', lunging: 'impact', poor_finish: 'finish', rushed_transition: 'top', stop_start: 'top', rushed_backswing: 'halfBack',
   too_close: 'address', too_far: 'address', locked_knees: 'address', too_upright: 'address', too_bent: 'address', stance_narrow: 'address', stance_wide: 'address',
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.8.1';
+const APP_VERSION = '2.9';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -75,7 +75,27 @@ const UI = {
     sendAll: '📤 Изпрати всички замахи на Claude (отново)', start: 'Пусни камерата', stop: 'Спри камерата', play: 'Пусни', pause: 'Пауза', next: 'Напред ▶︎', done: 'Готово ✓', auto: '▶︎ Преведи ме през всички стъпки', stopV: '■ Спри' },
 };
 const ui = k => (UI[LG()] || UI.en)[k] ?? UI.en[k];
-function applyUI() { if (putting) putting.applyText(); renderClubChips(); const av = document.getElementById('appVer'); if (av) av.textContent = 'v' + APP_VERSION; $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); $('#libDeep').textContent = LG() === 'bg' ? '🔬 Задълбочен анализ: данни + снимки до Claude' : '🔬 Deep review: data + pictures to Claude'; $('#libClaudeT').textContent = LG() === 'bg' ? '📥 Добави анализа на Claude (файл от Claude)' : '📥 Add Claude’s analysis (file from Claude)'; document.documentElement.lang = LG(); }
+// How the coaches film (Golf Digest, GOLF.com Top-100, Titleist, GolfWRX): camera at HAND height,
+// straight down the HAND line (not the ball line: that hides an over-the-top move), level, ~3 m away.
+const FILM = {
+  en: `<ol>
+    <li><b>Down-the-line (the coaches' main view)</b>: phone on a tripod at the height of your <b>hands</b> at address, level, about 3 m behind you, pointing <b>along the line of your hands</b> to the target, parallel to your toes. Not on the ball line and not up at chest height: those angles hide an over-the-top move and the hand path. Shows: posture, <b>hand path</b> (do the hands pass the back pocket?), early extension, shanks, ball start.</li>
+    <li><b>Face-on</b>: phone at hand height, about 3 m in front of you, square to the target line, centred on the <b>middle of your stance</b> (lay a stick from the middle of your stance to the phone). Shows: sway, slide, head, turn, weight shift, ball position.</li>
+    <li>Head, feet <i>and</i> the whole club must be in the picture, also at the top. Good light, no back light.</li>
+    <li>Just hit balls. Recording starts when you settle at address and stops after your finish.</li>
+    <li>For real slow motion: iPhone <b>Slo-Mo</b> (120 or 240 fps), then <b>Import video</b>.</li>
+    <li>Tag every shot (Good / Shank / Right…). Then the app learns which moves make your misses.</li>
+  </ol>`,
+  bg: `<ol>
+    <li><b>Отзад по линията (главният изглед на треньорите)</b>: телефонът на статив на височината на <b>ръцете</b> в стойката, хоризонтално, на около 3 м зад вас, насочен <b>по линията на ръцете</b> към целта, успоредно на пръстите на краката. Не по линията на топката и не високо на гърдите: така се скрива движението отгоре-навън и пътят на ръцете. Показва: стойката, <b>пътя на ръцете</b> (минават ли покрай задния джоб?), ранното изправяне, шанка, тръгването на топката.</li>
+    <li><b>Отпред</b>: телефонът на височината на ръцете, на около 3 м пред вас, под прав ъгъл на линията на целта, точно срещу <b>средата на стойката</b> (сложете пръчка от средата на стойката към телефона). Показва: плъзгане назад и напред, главата, завъртането, преноса на тежестта, мястото на топката.</li>
+    <li>Главата, краката <i>и</i> целият стик трябва да се виждат, и горе. Добра светлина, без светлина в гръб.</li>
+    <li>Просто удряйте. Записът започва, когато застанете в стойка, и спира след финала.</li>
+    <li>За истинско забавяне: iPhone <b>Slo-Mo</b> (120 или 240 кадъра), после <b>Внеси видео</b>.</li>
+    <li>Отбелязвайте всеки удар (Добър / Шанк / Надясно…). Тогава приложението учи кои движения дават вашите грешки.</li>
+  </ol>`,
+};
+function applyUI() { const fg = document.getElementById('filmGuide'); if (fg) fg.innerHTML = FILM[LG()] || FILM.en; if (putting) putting.applyText(); renderClubChips(); const av = document.getElementById('appVer'); if (av) av.textContent = 'v' + APP_VERSION; $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); $('#libDeep').textContent = LG() === 'bg' ? '🔬 Задълбочен анализ: данни + снимки до Claude' : '🔬 Deep review: data + pictures to Claude'; $('#libClaudeT').textContent = LG() === 'bg' ? '📥 Добави анализа на Claude (файл от Claude)' : '📥 Add Claude’s analysis (file from Claude)'; document.documentElement.lang = LG(); }
 const posName = k => (POS_NAMES[LG()] || POS_NAMES.en)[k] || k;
 saveSettings();
 
@@ -675,6 +695,7 @@ function drawStage(rec, video, canvas, ctx, { main = true } = {}) {
   const lw = Math.max(3, canvas.width / 200);
   if ($('#vRefs').checked && rec.seg.address != null) drawRefs(ctx, rec.frames[rec.seg.address].lm, canvas.width, canvas.height, rec.view);
   drawUserLines(rec, ctx, canvas.width, canvas.height);
+  if ($('#vRefs').checked && rec.view === 'down-the-line') drawHandPath(rec, ctx, canvas.width, canvas.height, t);
   if (main) drawFlight(rec, ctx, canvas.width, canvas.height, t);
   const i = nearestFrame(rec.frames, t);
   if ($('#vSkel').checked && i != null && Math.abs(rec.frames[i].t - t) < 0.15 * (rec.ts || 1)) {
@@ -716,6 +737,24 @@ function drawViewer() {
     const l2 = drawStage(C.rec, v2, vc2, vctx2, { main: false });
     $('#vTag2').textContent = l2 || C.label;
   }
+}
+
+// ---- hand path (down-the-line): up = blue, down = orange; the ring is the back pocket at address.
+// Coaches want the hands to come down close and pass in front of the back pocket.
+function drawHandPath(rec, ctx, w, h, t) {
+  const g = rec.seg, fr = rec.frames; if (g.address == null || g.top == null) return;
+  const H = f => [(f.lm[45] + f.lm[48]) / 2 * w, (f.lm[46] + f.lm[49]) / 2 * h];
+  const lw = Math.max(2.5, w / 260), imp = g.impact ?? fr.length - 1;
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = lw;
+  const seg = (k0, k1, color) => { ctx.strokeStyle = color; ctx.beginPath(); let n = 0; for (let k = k0; k <= k1; k++) { if (fr[k].t > t + 1e-3) break; const [x, y] = H(fr[k]); n++ ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); };
+  seg(g.takeaway ?? g.address, g.top, 'rgba(120,190,255,.9)');
+  seg(g.top, imp, 'rgba(255,150,60,.95)');
+  const a = fr[g.address].lm, trailHip = (rec.hand || 'R') === 'L' ? 23 : 24;
+  const px = a[trailHip * 3] * w, py = a[trailHip * 3 + 1] * h, r = Math.max(10, Math.abs(a[33] - a[36]) * w * 0.35);
+  // the pocket is a little in front of the hip, toward the ball
+  const ball = Math.sign((a[45] + a[48]) / 2 * w - px) || 1;
+  ctx.setLineDash([lw * 2, lw * 2]); ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.beginPath(); ctx.arc(px + ball * r * 0.6, py + r * 0.4, r, 0, 7); ctx.stroke();
+  ctx.restore();
 }
 
 // ---- ball flight start (down-the-line) ----
@@ -851,6 +890,7 @@ $('#vCmpClose').onclick = closeCompare;
 const GROUPS = [
   ['address', ['stanceWidth', 'spineAddress', 'kneeFlex', 'handsReach']],
   ['top', ['backswingLength', 'headSwayTop', 'hipSwayTop', 'shoulderTurn', 'hipTurn', 'xFactor', 'pauseTop', 'trailKneeTop', 'headHeightTop']],
+  ['halfDown', ['handsBodyDelivery', 'handPathGap', 'transitionShare']],
   ['impact', ['hipsTowardBall', 'postureLoss', 'handsOutImpact', 'headTowardBall', 'hipShiftImpact', 'headImpact', 'headHeightImpact', 'spineImpact']],
   ['finish', ['finishBalance']],
   ['rhythm', ['tempo', 'backswingTime', 'downswingTime']],
@@ -1549,7 +1589,7 @@ $('#prAdd').onclick = () => {
 };
 
 // ---------------- re-analyse saved swings when the engine improves ----------------
-const ENGINE_VERSION = '1.12';
+const ENGINE_VERSION = '1.13';
 // the slow-motion speed of the golfer's imported videos (from hand speed, so one wrong guess cannot spread)
 function typicalTs(recs) {
   const e = recs.filter(r => r.source === 'import' && r.frames?.length).map(r => estimateTs(r.frames, r.ar)).filter(Number.isFinite).sort((a, b) => a - b);
