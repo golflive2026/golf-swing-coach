@@ -33,7 +33,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.7.1';
+const APP_VERSION = '2.7.2';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -515,6 +515,7 @@ async function exportDiagnostics() {
     imports: lastScans.map(s => ({ ...s, frames: round(s.frames) })),
   };
   data.errors = appErrors;
+  data.claude = claudeLast;
   data.screen = { w: innerWidth, h: innerHeight, standalone: !!navigator.standalone };
   data.camera = L.stream ? L.stream.getVideoTracks().map(tr => ({ label: tr.label, settings: tr.getSettings ? tr.getSettings() : null })) : null;
   data.liveStats = { on: L.on, swingsThisSession: L.count, frames: L.diag.length, withBody: L.diag.filter(f => f.lm).length };
@@ -531,16 +532,32 @@ async function importClaude(file) {
   try {
     const { items, session } = parseReview(await file.text());
     let n = 0, p = 0;
+    let byTime = null;
     for (const [id, note] of Object.entries(items)) {
-      const r = await store.getSwing(id); if (!r) continue;
+      let r = await store.getSwing(id);
+      if (!r && note.at) { byTime ||= new Map((await store.listSwings()).map(x => [x.createdAt, x])); r = byTime.get(note.at) || null; }
+      if (!r) continue;
       r.claude = note; await store.updateSwing(r); n++; if (r.kind === 'putt') p++;
     }
     if (session) localStorage.setItem(claudeKey(), JSON.stringify(session));
     const miss = Object.keys(items).length - n;
+    claudeLast = { at: new Date().toISOString(), file: file.name, items: Object.keys(items).length, added: n, putts: p, session: !!session };
+    localStorage.setItem('gsc-claude-last', JSON.stringify(claudeLast));
     toast(bg ? `Анализът на Claude е добавен към ${n - p} замаха${p ? ` и ${p} пата` : ''}${session ? ' + преглед в Треньор' : ''}${miss ? ` (${miss} не са на този телефон)` : ''}.`
              : `Claude's analysis added to ${n - p} swing${n - p === 1 ? '' : 's'}${p ? ` and ${p} putt${p === 1 ? '' : 's'}` : ''}${session ? ' + a review on the Coach tab' : ''}${miss ? ` (${miss} not on this phone)` : ''}.`, 5000);
     thumbUrls.clear(); renderLibrary(); putting?.onShow?.();
-  } catch (e) { toast((bg ? 'Файлът не е анализ от Claude: ' : 'This is not a Claude analysis file: ') + e.message, 5000); }
+  } catch (e) {
+    claudeLast = { at: new Date().toISOString(), file: file.name, error: e.message }; localStorage.setItem('gsc-claude-last', JSON.stringify(claudeLast));
+    toast((bg ? 'Файлът не е анализ от Claude: ' : 'This is not a Claude analysis file: ') + e.message, 6000); renderLibrary();
+  }
+}
+let claudeLast = (() => { try { return JSON.parse(localStorage.getItem('gsc-claude-last') || 'null'); } catch { return null; } })();
+// what the last import did, shown under the button (a toast is easy to miss)
+function claudeStatusHtml() {
+  const c = claudeLast; if (!c) return '';
+  const bg = LG() === 'bg', when = new Date(c.at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  if (c.error) return `<div class="small" style="color:#ff8a8a;margin:6px 0">${when} · ${esc(c.file)}: ${bg ? 'не е прочетен' : 'not read'} (${esc(c.error)})</div>`;
+  return `<div class="small muted" style="margin:6px 0">🧠 ${when} · ${bg ? `анализ на Claude: ${c.added} от ${c.items} записа са на този телефон${c.added ? ' (знак 🧠 до номера)' : ''}` : `Claude's analysis: ${c.added} of ${c.items} records are on this phone${c.added ? ' (🧠 next to the number)' : ''}`}</div>`;
 }
 $('#libClaude').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importClaude(f); };
 
@@ -569,6 +586,7 @@ async function renderLibrary() {
   const fresh = all.filter(s => !s.sentAt).length, bgl = LG() === 'bg';
   $('#libSend').textContent = fresh ? (bgl ? `📤 Изпрати ${fresh} нови замаха на Claude` : `📤 Send ${fresh} new swing${fresh === 1 ? '' : 's'} to Claude`) : (bgl ? '✓ Всички замахи са изпратени на Claude' : '✓ All swings sent to Claude');
   $('#libSend').classList.toggle('primary', !!fresh);
+  $('#libClaudeS').innerHTML = claudeStatusHtml();
   if (!list.length) { $('#libList').innerHTML = `<div class="card muted">No swings yet. Start the camera on the Record tab, or import a Slo-Mo video.</div>`; return; }
   const days = {};
   for (const s of list) (days[s.day] ||= []).push(s);
@@ -579,9 +597,9 @@ async function renderLibrary() {
     html += `<div class="day-head"><span>${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · ${ss.length} swings</span><span>avg ${avg}</span></div><div class="grid">`;
     for (const s of ss) {
       const top = s.faults[0] && FT(s.faults[0].id);
-      html += `<div class="sw-card${s.id === lastSeen ? ' last-seen' : ''}" data-id="${s.id}"><img data-thumb="${s.id}" alt="">${s.claude ? '<span class="cl-badge">🧠</span>' : ''}
+      html += `<div class="sw-card${s.id === lastSeen ? ' last-seen' : ''}" data-id="${s.id}"><img data-thumb="${s.id}" alt="">
         <span class="score ${scoreClass(s.score)}">${scoreTxt(s.score)}</span><span class="tag">${viewShort(s.view)}${s.partial ? ' · PART' : ''}${s.club ? ' · ' + esc(s.club) : ''}${s.result && s.result.length ? ' · ' + s.result.map(k => (RESULT_TEXT[LG()] || RESULT_TEXT.en)[k]).join(' ') : ''}</span>${s.fav ? '<span class="fav-star">★</span>' : ''}
-        <div class="meta"><b><span class="num">#${s.num}</span>${top ? esc(top.title) : s.partial && s.partial.address === true ? 'Partial swing' : 'Solid swing'}</b>
+        <div class="meta"><b><span class="num">#${s.num}</span>${s.claude ? '<span class="cl-tag">🧠</span>' : ''}${top ? esc(top.title) : s.partial && s.partial.address === true ? 'Partial swing' : 'Solid swing'}</b>
         <span class="muted">${new Date(s.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · tempo ${s.metrics.tempo?.toFixed(1) ?? '–'}:1</span></div></div>`;
     }
     html += '</div>';
@@ -774,6 +792,7 @@ function renderViewerInfo() {
   });
   // Claude's deep analysis (imported from a claude-review file), above the app's own coach card
   $('#vClaude').innerHTML = noteCard(rec.claude, LG());
+  $('#vNavTxt').textContent = $('#vNavTxt').textContent.replace(/ 🧠$/, '') + (rec.claude ? ' 🧠' : '');
   $$('#vClaude .cl-marks .chip').forEach(b => b.onclick = () => seekTo(rec.claude.marks[+b.dataset.i].t));
   $('#vClaude .cl-say')?.addEventListener('click', () => { unlockVoice(); speak(noteSpeech(rec.claude), { interrupt: true, force: true }); });
   // coach card: good news, the one fix, the swing thought

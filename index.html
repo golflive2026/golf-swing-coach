@@ -63,7 +63,8 @@
   <section id="tab-library" class="tab">
     <div class="section-head"><h2 data-t="hLibrary">Swing library</h2><span id="libStats" class="muted"></span></div>
     <button class="btn primary wide lib-send" id="libSend">📤 Send new swings to Claude</button>
-    <label class="btn secondary wide" id="libClaudeL"><span id="libClaudeT">📥 Add Claude’s analysis (file from Claude)</span><input type="file" accept=".json,application/json" id="libClaude" hidden></label>
+    <label class="btn secondary wide" id="libClaudeL"><span id="libClaudeT">📥 Add Claude’s analysis (file from Claude)</span><input type="file" accept=".json,application/json,text/plain,*/*" id="libClaude" hidden></label>
+    <div id="libClaudeS"></div>
     <div class="filters" id="libFilters">
       <button class="chip active" data-f="all">All</button>
       <button class="chip" data-f="face-on">Face-on</button>
@@ -134,7 +135,7 @@
       <div id="puList"></div>
       <button class="btn secondary wide hidden" id="puMore">More</button>
       <button class="btn primary wide" id="puSend">📤 Send new putts to Claude</button>
-      <label class="btn secondary wide"><span id="puClaudeT">📥 Add Claude’s analysis (file from Claude)</span><input type="file" accept=".json,application/json" id="puClaude" hidden></label>
+      <label class="btn secondary wide"><span id="puClaudeT">📥 Add Claude’s analysis (file from Claude)</span><input type="file" accept=".json,application/json,text/plain,*/*" id="puClaude" hidden></label>
     </div>
   </section>
 </main>

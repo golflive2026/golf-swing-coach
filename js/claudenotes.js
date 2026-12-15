@@ -7,7 +7,7 @@
 // { app: 'golf-swing-coach', kind: 'claude-review', version: 1, created, lang: 'bg'|'en',
 //   session: { title, summary: [..], priorities: [{ title, why, cue, drill }], plan: [..] },
 //   items: { <swing or putt id>: { headline, points: [..], fix: { title, cue, why, drill },
-//            marks: [{ t: <seconds in the video>, label }], verdict } } }
+//            marks: [{ t: <seconds in the video>, label }], verdict, at: <createdAt ms, used when the id is not found> } } }
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const str = (v, n = 600) => typeof v === 'string' ? v.slice(0, n) : '';
@@ -24,7 +24,7 @@ export function parseReview(json) {
     items[id] = {
       headline: str(n.headline, 300), points: list(n.points), fix: fix(n.fix), verdict: str(n.verdict, 300),
       marks: (Array.isArray(n.marks) ? n.marks : []).filter(m => m && Number.isFinite(+m.t)).slice(0, 8).map(m => ({ t: +m.t, label: str(m.label, 120) })),
-      created: str(d.created, 40), lang: str(d.lang, 5),
+      created: str(d.created, 40), lang: str(d.lang, 5), at: Number.isFinite(+n.at) ? +n.at : null,
     };
   }
   const s = d.session && typeof d.session === 'object' ? d.session : null;
