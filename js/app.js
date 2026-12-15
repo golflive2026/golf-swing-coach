@@ -10,6 +10,8 @@ import { lineChart, barList } from './charts.js';
 import { makeVideo, loaded, grabFrame, toBlob, scanVideo, cutClip, pickTimeScale, estimateTs } from './media.js';
 import { initPutting } from './putt-app.js';
 import { FrameCapture, frameCaptureSupported } from './framecap.js';
+import { CLUBS, TYPICAL_CARRY, RESULTS, RESULT_TEXT, clubName, toggleResult, shankRisk, shankRiskText, missPatterns, resultStats } from './shotlog.js';
+import { renderShareVideo, drawBar } from './sharevideo.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -30,7 +32,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.3.1';
+const APP_VERSION = '2.4';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -71,7 +73,7 @@ const UI = {
     sendAll: '📤 Изпрати всички замахи на Claude (отново)', start: 'Пусни камерата', stop: 'Спри камерата', play: 'Пусни', pause: 'Пауза', next: 'Напред ▶︎', done: 'Готово ✓', auto: '▶︎ Преведи ме през всички стъпки', stopV: '■ Спри' },
 };
 const ui = k => (UI[LG()] || UI.en)[k] ?? UI.en[k];
-function applyUI() { if (putting) putting.applyText(); const av = document.getElementById('appVer'); if (av) av.textContent = 'v' + APP_VERSION; $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); document.documentElement.lang = LG(); }
+function applyUI() { if (putting) putting.applyText(); renderClubChips(); const av = document.getElementById('appVer'); if (av) av.textContent = 'v' + APP_VERSION; $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); document.documentElement.lang = LG(); }
 const posName = k => (POS_NAMES[LG()] || POS_NAMES.en)[k] || k;
 saveSettings();
 
@@ -350,7 +352,7 @@ async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDat
   const { view, metrics, partial, skipped } = analyze(kept, ar, seg2, { hand: settings.hand });
   const faults = detectFaults(view, metrics);
   // no overall score when the start of the swing is missing (too many checks can't be made)
-  const score = partial.address === true ? null : swingScore(faults);
+  const score = partial.address === true ? null : swingScore(faults, shankRisk(view, metrics));
   let thumb = thumbIn;
   if (!noVideo && !skipThumb) try {
     const url = URL.createObjectURL(blob); const v = makeVideo(url);
@@ -362,11 +364,29 @@ async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDat
     frames: kept, seg: seg2, metrics, faults, score, mime: blob.type, size: blob.size, start: Math.max(0, t0), fav: false,
     partial: (partial.address || partial.finish) ? partial : null, skipped, fileName, fileDate,
     focus: settings.focus || '', noVideo: noVideo || undefined,
+    club: settings.club || null, result: [], shankRisk: shankRisk(view, metrics),
   };
   await store.saveSwing(rec, blob, thumb);
   return rec;
 }
 
+// ---- clubs and shot results (the camera cannot see the ball: the golfer taps what happened) ----
+settings.club ||= '7i';
+function renderClubChips() {
+  $('#clubL').textContent = LG() === 'bg' ? 'Стик' : 'Club';
+  $('#clubChips').innerHTML = CLUBS.map(c => `<button class="chip ${settings.club === c ? 'active' : ''}" data-c="${c}">${c}</button>`).join('');
+  $$('#clubChips .chip').forEach(b => b.onclick = () => { settings.club = b.dataset.c; saveSettings(); renderClubChips(); });
+}
+function resultChips(host, rec, after) {
+  const RT = RESULT_TEXT[LG()] || RESULT_TEXT.en, cur = rec.result || [];
+  host.innerHTML = RESULTS.map(k => `<button class="chip ${k === 'good' ? 'res-made' : 'res-miss'} ${cur.includes(k) ? 'active' : ''}" data-r="${k}">${RT[k]}</button>`).join('');
+  host.querySelectorAll('.chip').forEach(b => b.onclick = async e => {
+    e.stopPropagation();
+    rec.result = toggleResult(rec.result, b.dataset.r);
+    await store.updateSwing(rec);
+    resultChips(host, rec, after); after && after(rec);
+  });
+}
 async function renderLastSwing(rec) {
   const thumb = await store.getThumb(rec.id);
   const top = rec.faults[0] && FT(rec.faults[0].id);
@@ -374,8 +394,10 @@ async function renderLastSwing(rec) {
     ${thumb ? `<img src="${URL.createObjectURL(thumb)}" alt="">` : ''}
     <div><div><span class="score ${scoreClass(rec.score)}" style="position:static">${scoreTxt(rec.score)}</span> <b>Last swing</b> · ${viewShort(rec.view)}</div>
     <div class="muted small">Tempo ${rec.metrics.tempo?.toFixed(1) ?? '–'}:1 · ${top ? esc(top.title) : 'no big faults'}</div>
-    <div class="small" style="color:var(--accent)">Tap to review in slow motion ›</div></div></div>`;
+    <div class="small" style="color:var(--accent)">Tap to review in slow motion ›</div></div></div>
+    <div class="card pu-session"><div class="pu-row"><span class="muted small">${LG() === 'bg' ? 'Как тръгна топката?' : 'How did the shot go?'} · ${esc(rec.club || '')}</span></div><div class="filters tight" id="lastRes"></div></div>`;
   $('#lastSwing .card').onclick = () => openViewer(rec.id);
+  resultChips($('#lastRes'), rec);
 }
 
 // ---------------- import ----------------
@@ -517,7 +539,7 @@ async function renderLibrary() {
     for (const s of ss) {
       const top = s.faults[0] && FT(s.faults[0].id);
       html += `<div class="sw-card" data-id="${s.id}"><img data-thumb="${s.id}" alt="">
-        <span class="score ${scoreClass(s.score)}">${scoreTxt(s.score)}</span><span class="tag">${viewShort(s.view)}${s.partial ? ' · PART' : ''}</span>${s.fav ? '<span class="fav-star">★</span>' : ''}
+        <span class="score ${scoreClass(s.score)}">${scoreTxt(s.score)}</span><span class="tag">${viewShort(s.view)}${s.partial ? ' · PART' : ''}${s.club ? ' · ' + esc(s.club) : ''}${s.result && s.result.length ? ' · ' + s.result.map(k => (RESULT_TEXT[LG()] || RESULT_TEXT.en)[k]).join(' ') : ''}</span>${s.fav ? '<span class="fav-star">★</span>' : ''}
         <div class="meta"><b>${top ? esc(top.title) : s.partial && s.partial.address === true ? 'Partial swing' : 'Solid swing'}</b>
         <span class="muted">${new Date(s.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · tempo ${s.metrics.tempo?.toFixed(1) ?? '–'}:1</span></div></div>`;
     }
@@ -689,15 +711,22 @@ function renderViewerInfo() {
   const bg = LG() === 'bg';
   $('#vCoach').innerHTML = `<div class="card coach-card">
     <div class="cc-row"><span class="cc-score ${scoreClass(rec.score)}">${scoreTxt(rec.score)}</span>
-      <div class="cc-meta"><b>${rec.score == null ? (bg ? 'Частичен замах' : 'Partial swing') : (bg ? 'Оценка на замаха' : 'Swing score')}</b>
+      <div class="cc-meta"><b>${rec.score == null ? (bg ? 'Частичен замах' : 'Partial swing') : (bg ? 'Оценка на движението' : 'Body-motion score')}</b>
       <span class="muted small">${bg ? 'Ритъм' : 'Rhythm'} ${m.tempo != null ? fmtMetric('tempo', m.tempo, u) : '–'} · ${bg ? 'добре е около 3:1' : 'good is about 3:1'}</span></div></div>
     ${cs.good.length ? `<div class="cc-good">${cs.good.map(g => `<div>✅ ${esc(g)}</div>`).join('')}</div>` : ''}
     ${cs.fix ? `<div class="cc-fix"><div class="cc-k">${bg ? 'Поправете първо' : 'Fix this first'}</div><b>${esc(cs.fix.title)}</b><div class="small">${esc(cs.fix.line)}</div>
       <div class="fault-cue">“${esc(cs.fix.cue)}”</div></div>` : `<div class="cc-good">👏 ${esc(say(LG(), rec.partial && rec.partial.address === true ? 'walkPartial' : 'walkGood'))}</div>`}
+    ${(() => { const r = rec.shankRisk || shankRisk(rec.view, m); return r ? `<div class="small shank-${r.level}" style="margin:6px 0">⚠︎ ${esc(shankRiskText(r, u))}</div>` : ''; })()}
+    <div class="small muted">${bg ? 'Камерата вижда тялото, не лицето на стика и топката. Отбележете как тръгна топката: така научавам какво причинява вашите пропуски.' : 'The camera sees your body, not the club face or the ball. Tap how the shot went: that is how I learn what causes your misses.'}</div>
+    <div class="pu-row" style="margin-top:6px"><span class="muted small">${bg ? 'Стик' : 'Club'}</span><select id="vClub">${['', ...CLUBS].map(c => `<option value="${c}" ${rec.club === c ? 'selected' : ''}>${c ? esc(clubName(c, LG())) : '–'}</option>`).join('')}</select>
+      <span class="muted small" id="vCarry">${rec.club ? `${bg ? 'обичайно за 20 хендикап' : 'usual for a 20 handicap'} ≈ ${TYPICAL_CARRY[rec.club]} m` : ''}</span></div>
+    <div class="filters tight" id="vRes" style="margin:6px 0"></div>
     <button class="btn primary wide" id="vWalk">🎙 ${bg ? 'Обясни ми замаха с глас' : 'Coach me through this swing'}</button>
     <button class="btn secondary wide" id="vReport">📋 ${bg ? 'Пълен доклад от треньора' : 'Full coach report'}</button>
     ${cs.fix ? `<button class="btn wide" id="vLesson">${bg ? 'Урок: как да го поправя' : 'Lesson: how to fix it'}</button>` : ''}
   </div>`;
+  resultChips($('#vRes'), rec);
+  $('#vClub').onchange = async e => { rec.club = e.target.value || null; await store.updateSwing(rec); $('#vCarry').textContent = rec.club ? `${bg ? 'обичайно за 20 хендикап' : 'usual for a 20 handicap'} ≈ ${TYPICAL_CARRY[rec.club]} m` : ''; };
   $('#vReport').onclick = () => openReport({ metrics: rec.metrics, faults: rec.faults, n: 1 }, false);
   $('#vWalk').onclick = () => (W.on ? stopWalk() : coachWalk());
   $('#vLesson')?.addEventListener('click', () => openLesson(cs.fix.id));
@@ -839,6 +868,47 @@ $('#vDelete').onclick = async () => {
   await store.deleteSwing(V.rec.id); $('#vClose').onclick(); renderLibrary(); toast('Deleted');
 };
 $('#vShare').onclick = () => shareSwing(V.rec);
+$('#vShareVid').onclick = () => shareVideoAdvice(V.rec);
+// slow-motion clip with the skeleton, lines and the coach's advice burnt in, plus an advice card
+async function shareVideoAdvice(rec) {
+  const bg = LG() === 'bg', u = U();
+  busy(bg ? 'Правя видеото…' : 'Making the video…', 0);
+  let v, url;
+  try {
+    const blob = await store.getVideo(rec.id);
+    url = URL.createObjectURL(blob); v = makeVideo(url, $('#busyVideo')); await loaded(v);
+    const cs = coachSummary(rec, u), r = rec.shankRisk || shankRisk(rec.view, rec.metrics);
+    const tops = rec.faults.slice(0, 3).map(f => FT(f.id));
+    const top = `${scoreTxt(rec.score)} · ${viewShort(rec.view)}${rec.club ? ' · ' + rec.club : ''} · ${bg ? 'ритъм' : 'rhythm'} ${rec.metrics.tempo != null ? fmtMetric('tempo', rec.metrics.tempo, u) : '–'}`;
+    const t0 = rec.start || 0, t1 = rec.frames[rec.frames.length - 1].t + 0.1;
+    const lwOf = w => Math.max(3, w / 200);
+    const out = await renderShareVideo({
+      video: v, t0, t1, slow: 2,
+      draw: (ctx, t, w, h) => {
+        if (rec.seg.address != null) drawRefs(ctx, rec.frames[rec.seg.address].lm, w, h, rec.view);
+        const i = nearestFrame(rec.frames, t);
+        if (i != null && Math.abs(rec.frames[i].t - t) < 0.15 * (rec.ts || 1)) drawSkeleton(ctx, rec.frames[i].lm, w, h, { width: lwOf(w), highlight: tops[0] ? FAULT_PARTS[rec.faults[0].id] || [] : [] });
+        let pos = ''; for (const [k] of POSITIONS) if (rec.seg.times[k] != null && Math.abs(rec.seg.times[k] - t) < 0.06 * (rec.ts || 1)) pos = posName(k);
+        drawBar(ctx, w, h, pos ? `${top} · ${pos}` : top, cs.fix ? `${cs.fix.title}: “${cs.fix.cue}”` : (bg ? 'Без големи грешки' : 'No big faults'));
+      },
+      card: {
+        title: cs.fix ? cs.fix.title : (bg ? 'Добър замах' : 'Good swing'),
+        lines: [
+          ...(cs.fix ? [cs.fix.line, `“${cs.fix.cue}”`] : []),
+          ...tops.slice(cs.fix ? 1 : 0).map(F => `• ${F.title}: ${F.cue}`),
+          ...(r ? [shankRiskText(r, u)] : []),
+          ...(cs.good.slice(0, 2).map(g => `✓ ${g}`)),
+        ],
+        foot: `Swing Coach · ${new Date(rec.createdAt).toLocaleDateString()}`,
+      },
+      onProgress: p => busy(bg ? `Правя видеото… ${Math.round(p * 100)}%` : `Making the video… ${Math.round(p * 100)}%`, p),
+    });
+    const text = [top, cs.fix ? `${cs.fix.title}. ${cs.fix.line} “${cs.fix.cue}”` : '', ...tops.slice(1).map(F => `• ${F.title}: ${F.cue}`), r ? shankRiskText(r, u) : ''].filter(Boolean).join('\n');
+    const file = new File([out], `swing-${new Date(rec.createdAt).toISOString().slice(0, 16).replace(/[:T]/g, '-')}.mp4`, { type: 'video/mp4' });
+    shareFileWithTap(file, out, null, { text, msg: bg ? `Видеото е готово (${fmtBytes(out.size)}). Натиснете „Изпрати“.` : `Video ready (${fmtBytes(out.size)}). Tap Send.` });
+  } catch (e) { unbusy(); toast((bg ? 'Видеото не стана: ' : 'Could not make the video: ') + e.message, 4000); }
+  finally { try { v?.remove(); } catch {} if (url) setTimeout(() => URL.revokeObjectURL(url), 60000); }
+}
 
 // Composite of 4 key positions + text summary, shared to the Claude app via the share sheet.
 async function shareSwing(rec) {
@@ -1001,6 +1071,20 @@ async function renderCoach() {
     <button class="btn secondary wide" id="playLast">${c.play}</button>`;
   const dtl = all.filter(s => s.view === 'down-the-line').length;
   if (all.length && dtl < 3) html += `<div class="card alert"><b>${c.dtlT}</b><p class="small">${c.dtlP}</p></div>`;
+  // your real shots: results tapped after each swing, and what the misses have in common
+  if (all.length) {
+    const bg = LG() === 'bg', RT = RESULT_TEXT[LG()] || RESULT_TEXT.en, st = resultStats(all);
+    const mp = missPatterns(all, ['shank', 'right'], U());
+    html += `<div class="card"><div class="kicker muted small">${bg ? 'Вашите удари' : 'Your shots'}</div>`;
+    if (!st.n) html += `<p class="small">${bg ? 'След всеки замах натиснете как тръгна топката (Добър, Шанк, Надясно…). След 3 добри и 3 шанка/надясно ще ви покажа какво е различно в тялото ви при пропуските.' : 'After each swing, tap how the shot went (Good, Shank, Right…). After 3 good shots and 3 shanks/rights I show what your body does differently on the misses.'}</p>`;
+    else {
+      html += `<p class="small">${Object.entries(st.counts).map(([k, n]) => `${RT[k]} ${n}`).join(' · ')} (${st.n})</p>`;
+      if (mp.diffs.length) html += `<b>${bg ? 'При шанк/надясно тялото ви прави друго:' : 'On your shanks / shots right, your body is different:'}</b>` + mp.diffs.slice(0, 4).map(d => `<div class="small">• ${esc(d.name)}: ${esc(d.badTxt)} ${bg ? 'при пропуск, срещу' : 'on misses vs'} ${esc(d.goodTxt)} ${bg ? 'при добър удар' : 'on good shots'}</div>`).join('');
+      else if (mp.good >= 3 && mp.bad >= 3) html += `<p class="small">${bg ? 'Тялото ви се движи еднакво при добрите удари и при пропуските. Причината тогава е в ръцете и лицето на стика (хватка, отворено лице, удар с петата), а камерата не вижда стика. Пробвайте урока за хватката по-долу.' : 'Your body moves the same on good shots and on misses. Then the cause is in the hands and the club face (grip, open face, heel strike), which the camera cannot see. Try the grip lesson below.'}</p>`;
+      else html += `<p class="small muted">${bg ? `Още: ${Math.max(0, 3 - mp.good)} добри и ${Math.max(0, 3 - mp.bad)} шанка/надясно.` : `Still needed: ${Math.max(0, 3 - mp.good)} good and ${Math.max(0, 3 - mp.bad)} shank/right shots.`}</p>`;
+    }
+    html += `</div>`;
+  }
   html += `<h3>${c.always}</h3>
     <div class="fault"><div class="fault-title">${c.grip}</div><div class="muted small">${c.gripT}</div>
     <div class="fault-actions"><button class="btn small" data-lesson="grip">${c.gripB}</button></div></div>`;
@@ -1075,14 +1159,14 @@ $('#btnVoiceTest').onclick = async () => {
   if (st.ok === false) voiceCheck(true);
 };
 // iPhone only opens the share menu straight after a tap, so: prepare first, then a "Send" tap.
-function shareFileWithTap(file, blob, onSent) {
+function shareFileWithTap(file, blob, onSent, { msg = null, text = '' } = {}) {
   const bg = LG() === 'bg';
-  busy(bg ? `Готово: ${fmtBytes(blob.size)}. Натиснете „Изпрати“ и изберете Claude.` : `Ready: ${fmtBytes(blob.size)}. Tap Send, then choose Claude.`, null, () => { unbusy(); $('#busyTap').classList.add('hidden'); });
+  busy(msg || (bg ? `Готово: ${fmtBytes(blob.size)}. Натиснете „Изпрати“ и изберете Claude.` : `Ready: ${fmtBytes(blob.size)}. Tap Send, then choose Claude.`), null, () => { unbusy(); $('#busyTap').classList.add('hidden'); });
   const b = $('#busyTap'); b.textContent = bg ? '📤 Изпрати' : '📤 Send'; b.classList.remove('hidden');
   b.onclick = () => {
     b.classList.add('hidden'); unbusy();
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      navigator.share({ files: [file], title: file.name }).then(() => onSent && onSent()).catch(e => { if (e.name !== 'AbortError') download(); });
+      navigator.share(text ? { files: [file], title: file.name, text } : { files: [file], title: file.name }).then(() => onSent && onSent()).catch(e => { if (e.name !== 'AbortError') download(); });
     } else download();
   };
   function download() {
@@ -1192,7 +1276,7 @@ $('#prAdd').onclick = () => {
 };
 
 // ---------------- re-analyse saved swings when the engine improves ----------------
-const ENGINE_VERSION = '1.11';
+const ENGINE_VERSION = '1.12';
 // the slow-motion speed of the golfer's imported videos (from hand speed, so one wrong guess cannot spread)
 function typicalTs(recs) {
   const e = recs.filter(r => r.source === 'import' && r.frames?.length).map(r => estimateTs(r.frames, r.ar)).filter(Number.isFinite).sort((a, b) => a - b);
@@ -1212,7 +1296,7 @@ async function reanalyseAll(showToast = false) {
       const { view, metrics, partial, skipped } = analyze(r.frames, r.ar, sw, { hand });
       const faults = detectFaults(view, metrics);
       Object.assign(r, { seg: sw, ts: pick.ts, view, metrics, faults, partial: (partial.address || partial.finish) ? partial : null, skipped,
-        score: partial.address === true ? null : swingScore(faults), engine: ENGINE_VERSION });
+        score: partial.address === true ? null : swingScore(faults, shankRisk(view, metrics)), engine: ENGINE_VERSION, shankRisk: shankRisk(view, metrics) });
       await store.updateSwing(r); changed++;
     } catch (e) { console.warn('reanalyse', r.id, e); }
   }

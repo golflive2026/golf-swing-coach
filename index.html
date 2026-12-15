@@ -40,6 +40,7 @@
       <button id="btnCam" class="btn primary">Start camera</button>
       <label class="btn secondary"><span data-t="import">Import video</span><input type="file" accept="video/*" id="fileImport" multiple hidden></label>
     </div>
+    <div class="card pu-session"><div class="pu-row"><span class="muted small" id="clubL">Club</span><div class="filters tight" id="clubChips"></div></div></div>
     <div id="importReport"></div>
     <div id="lastSwing"></div>
     <div id="liveReport"></div>
@@ -177,6 +178,7 @@
     <h3 data-t="measure">Measurements</h3>
     <div id="vMetrics"></div>
     <div class="vfooter">
+      <button class="btn primary" id="vShareVid">📤 Share video + advice</button>
       <button class="btn secondary" id="vShare" data-t="share">Send to Claude for a deep review</button>
       <button class="btn danger" id="vDelete" data-t="del">Delete swing</button>
     </div>

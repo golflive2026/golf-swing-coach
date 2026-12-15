@@ -204,3 +204,7 @@ main { padding: 12px 14px 20px; max-width: 760px; margin: 0 auto; }
 .pu-stat { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0; }
 .pu-stat div { background: var(--bg2); border-radius: 10px; padding: 8px; text-align: center; }
 .pu-stat b { display: block; font-size: 18px; }
+.shank-high { color: #FF6B6B; font-weight: 600; }
+.shank-medium { color: #FFB020; }
+.shank-low { color: var(--muted); }
+#vClub { font-size: 14px; padding: 4px 6px; border-radius: 8px; }

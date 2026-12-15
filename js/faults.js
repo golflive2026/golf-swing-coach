@@ -130,9 +130,13 @@ export function detectFaults(view, m) {
 // lower = more important to fix first: priority first, then severity
 const rank = f => FAULT_BY_ID[f.id].priority - f.severity * 1.5;
 
-export function swingScore(faults) {
+// Body-motion score. Weights: setup and shank-chain faults most, rhythm next (it drives the
+// other faults for a 20 handicap), finish least. A shank-risk value (0-100, from body moves that
+// push the club toward the ball) takes off up to 15 more.
+export function swingScore(faults, risk = null) {
   let s = 100;
-  for (const f of faults) s -= f.severity * (FAULT_BY_ID[f.id].priority <= 2 ? 16 : 10);
+  for (const f of faults) { const p = FAULT_BY_ID[f.id].priority; s -= f.severity * (p <= 1.5 ? 22 : p <= 2 ? 16 : p <= 4 ? 14 : 6); }
+  if (risk && Number.isFinite(risk.score)) s -= Math.min(15, risk.score * 0.15);
   return Math.max(0, Math.round(s));
 }
 
