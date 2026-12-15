@@ -63,6 +63,7 @@
   <section id="tab-library" class="tab">
     <div class="section-head"><h2 data-t="hLibrary">Swing library</h2><span id="libStats" class="muted"></span></div>
     <button class="btn primary wide lib-send" id="libSend">📤 Send new swings to Claude</button>
+    <button class="btn secondary wide" id="libDeep" style="margin-top:8px">🔬 Deep review: data + pictures to Claude</button>
     <label class="btn secondary wide" id="libClaudeL"><span id="libClaudeT">📥 Add Claude’s analysis (file from Claude)</span><input type="file" accept=".json,application/json,text/plain,*/*" id="libClaude" hidden></label>
     <div id="libClaudeS"></div>
     <div class="filters" id="libFilters">
@@ -191,6 +192,7 @@
     <div id="vClaude"></div>
     <div id="vCoach"></div>
     <div class="positions" id="vPositions"></div>
+    <div id="vFlight"></div>
     <div id="vSummary"></div>
     <h3 data-t="whatFix">What to fix</h3>
     <div id="vFaults"></div>

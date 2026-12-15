@@ -12,6 +12,7 @@ import { initPutting } from './putt-app.js';
 import { FrameCapture, frameCaptureSupported } from './framecap.js';
 import { CLUBS, TYPICAL_CARRY, RESULTS, RESULT_TEXT, clubName, toggleResult, shankRisk, shankRiskText, missPatterns, resultStats } from './shotlog.js';
 import { renderShareVideo, drawBar } from './sharevideo.js';
+import { findStartBall, trackLaunch, flightLabel, grayFrames } from './ballflight.js';
 import { parseReview, noteCard, noteSpeech, noteLines, sessionCard, sessionSpeech } from './claudenotes.js';
 
 const $ = s => document.querySelector(s);
@@ -33,7 +34,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.7.3';
+const APP_VERSION = '2.8';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -74,7 +75,7 @@ const UI = {
     sendAll: '📤 Изпрати всички замахи на Claude (отново)', start: 'Пусни камерата', stop: 'Спри камерата', play: 'Пусни', pause: 'Пауза', next: 'Напред ▶︎', done: 'Готово ✓', auto: '▶︎ Преведи ме през всички стъпки', stopV: '■ Спри' },
 };
 const ui = k => (UI[LG()] || UI.en)[k] ?? UI.en[k];
-function applyUI() { if (putting) putting.applyText(); renderClubChips(); const av = document.getElementById('appVer'); if (av) av.textContent = 'v' + APP_VERSION; $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); $('#libClaudeT').textContent = LG() === 'bg' ? '📥 Добави анализа на Claude (файл от Claude)' : '📥 Add Claude’s analysis (file from Claude)'; document.documentElement.lang = LG(); }
+function applyUI() { if (putting) putting.applyText(); renderClubChips(); const av = document.getElementById('appVer'); if (av) av.textContent = 'v' + APP_VERSION; $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); $('#libDeep').textContent = LG() === 'bg' ? '🔬 Задълбочен анализ: данни + снимки до Claude' : '🔬 Deep review: data + pictures to Claude'; $('#libClaudeT').textContent = LG() === 'bg' ? '📥 Добави анализа на Claude (файл от Claude)' : '📥 Add Claude’s analysis (file from Claude)'; document.documentElement.lang = LG(); }
 const posName = k => (POS_NAMES[LG()] || POS_NAMES.en)[k] || k;
 saveSettings();
 
@@ -584,7 +585,8 @@ async function renderLibrary() {
   const size = all.reduce((a, s) => a + (s.size || 0), 0);
   $('#libStats').textContent = `${all.length} swings · ${fmtBytes(size)}`;
   const fresh = all.filter(s => !s.sentAt).length, bgl = LG() === 'bg';
-  $('#libSend').textContent = fresh ? (bgl ? `📤 Изпрати ${fresh} нови замаха на Claude` : `📤 Send ${fresh} new swing${fresh === 1 ? '' : 's'} to Claude`) : (bgl ? '✓ Всички замахи са изпратени на Claude' : '✓ All swings sent to Claude');
+  const lastAt = Math.max(0, ...all.map(s => s.sentAt || 0)), lastN = all.filter(s => s.sentAt && Math.abs(s.sentAt - lastAt) < 120000).length;
+  $('#libSend').textContent = fresh ? (bgl ? `📤 Изпрати ${fresh} нови замаха на Claude` : `📤 Send ${fresh} new swing${fresh === 1 ? '' : 's'} to Claude`) : lastN ? (bgl ? `↻ Изпрати пак последните ${lastN} (ако не са стигнали)` : `↻ Send the last ${lastN} again (if they did not arrive)`) : (bgl ? '✓ Всички замахи са изпратени' : '✓ All swings sent');
   $('#libSend').classList.toggle('primary', !!fresh);
   $('#libClaudeS').innerHTML = claudeStatusHtml();
   if (!list.length) { $('#libList').innerHTML = `<div class="card muted">No swings yet. Start the camera on the Record tab, or import a Slo-Mo video.</div>`; return; }
@@ -673,6 +675,7 @@ function drawStage(rec, video, canvas, ctx, { main = true } = {}) {
   const lw = Math.max(3, canvas.width / 200);
   if ($('#vRefs').checked && rec.seg.address != null) drawRefs(ctx, rec.frames[rec.seg.address].lm, canvas.width, canvas.height, rec.view);
   drawUserLines(rec, ctx, canvas.width, canvas.height);
+  if (main) drawFlight(rec, ctx, canvas.width, canvas.height, t);
   const i = nearestFrame(rec.frames, t);
   if ($('#vSkel').checked && i != null && Math.abs(rec.frames[i].t - t) < 0.15 * (rec.ts || 1)) {
     drawSkeleton(ctx, rec.frames[i].lm, canvas.width, canvas.height, { width: lw, highlight: main && V.fault ? FAULT_PARTS[V.fault] || [] : [] });
@@ -715,6 +718,72 @@ function drawViewer() {
   }
 }
 
+// ---- ball flight start (down-the-line) ----
+async function runFlight(rec, { quiet = false } = {}) {
+  const bg = LG() === 'bg';
+  if (rec.view !== 'down-the-line' || rec.seg.times.impact == null || rec.seg.address == null) return;
+  const was = vv.currentTime, ts = rec.ts || 1;
+  try {
+    const a = rec.frames[rec.seg.address].lm, hand = rec.hand || settings.hand || 'R', sgn = hand === 'L' ? -1 : 1;
+    const hx = (a[45] + a[48]) / 2, ankY = Math.max(a[82], a[85]);
+    // read frames: address (ball at rest) + just before impact .. 0.35 s (real time) after
+    const tI = rec.seg.times.impact, step = Math.max(1 / 60, 0.35 * ts / 12);
+    const times = [rec.seg.times.address]; for (let t = tI - 2 * step; t <= tI + 0.35 * ts; t += step) times.push(t);
+    const { frames, w, h } = await grayFrames(vv, times, 720);
+    let start = rec.ball ? { x: rec.ball.x * w, y: rec.ball.y * h, r: Math.max(2, w * 0.006) } : null;
+    if (!start) {
+      const ex = { x: (hx + sgn * 0.04) * w, y: (ankY - 0.01) * h };
+      const roi = sgn > 0 ? { x0: (hx - 0.12) * w, x1: (hx + 0.22) * w, y0: (ankY - 0.1) * h, y1: (ankY + 0.06) * h } : { x0: (hx - 0.22) * w, x1: (hx + 0.12) * w, y0: (ankY - 0.1) * h, y1: (ankY + 0.06) * h };
+      start = findStartBall(frames[0].gray, w, h, roi, ex);
+    }
+    if (!start) { rec.flight = { ok: false, reason: 'start', at: Date.now() }; await store.updateSwing(rec); if (!quiet) toast(bg ? 'Не намерих топката при стойката. Натиснете „👆 Покажи топката“.' : 'Ball not found at address. Tap “👆 Show the ball”.', 4000); renderFlight(); return; }
+    const tg = settings.dtlTarget ? { x: settings.dtlTarget.x * w, y: settings.dtlTarget.y * h } : { x: w / 2, y: h * 0.4 };
+    const tr = trackLaunch(frames.slice(1), w, h, start, { target: tg, impactT: tI });
+    rec.flight = { ok: tr.ok, src: 'auto', at: Date.now(), start: { x: start.x / w, y: start.y / h }, target: { x: tg.x / w, y: tg.y / h }, targetSet: !!settings.dtlTarget,
+      pts: (tr.pts || []).map(p => ({ t: +p.t.toFixed(3), x: +(p.x / w).toFixed(4), y: +(p.y / h).toFixed(4) })), dirDeg: tr.ok ? +tr.dirDeg.toFixed(1) : null, reason: tr.reason || '' };
+    await store.updateSwing(rec);
+    if (!tr.ok && !quiet) toast(bg ? 'Топката не се вижда след удара (камерата е твърде бавна или топката е малка). Натиснете „👆 Покажи топката“.' : 'The ball is not seen after impact. Tap “👆 Show the ball”.', 4500);
+  } catch (e) { console.warn('flight', e); }
+  finally { vv.currentTime = was; renderFlight(); V.dirty = (V.dirty || 0) + 1; }
+}
+async function flightFromTap(rec, p, t) {
+  const f = rec.flight || {};
+  const start = f.start || rec.ball || (() => { const a = rec.frames[rec.seg.address].lm; return { x: (a[45] + a[48]) / 2 + 0.04, y: Math.max(a[82], a[85]) - 0.01 }; })();
+  const tg = settings.dtlTarget || f.target || { x: 0.5, y: 0.4 };
+  const ar = vv.videoWidth / vv.videoHeight;
+  const tx = (tg.x - start.x) * ar, ty = tg.y - start.y, L = Math.hypot(tx, ty) || 1, ux = tx / L, uy = ty / L;
+  const dx = (p.x - start.x) * ar, dy = p.y - start.y;
+  const dir = Math.atan2(dx * -uy + dy * ux, dx * ux + dy * uy) * 180 / Math.PI;
+  rec.flight = { ok: true, src: 'tap', at: Date.now(), start, target: tg, targetSet: !!settings.dtlTarget, pts: [{ t: +t.toFixed(3), x: p.x, y: p.y }], dirDeg: +dir.toFixed(1) };
+  await store.updateSwing(rec); renderFlight(); V.dirty = (V.dirty || 0) + 1;
+}
+function renderFlight() {
+  const rec = V.rec, el = $('#vFlight'); if (!rec || !el) return;
+  if (rec.view !== 'down-the-line') { el.innerHTML = ''; return; }
+  const bg = LG() === 'bg', f = rec.flight;
+  const txt = !f ? (bg ? 'Полет на топката: натиснете „⛳ Намери“, за да видя накъде тръгва топката.' : 'Ball flight: tap “⛳ Find” to see where the ball starts.')
+    : f.ok ? `<b>${bg ? 'Топката' : 'The ball'} ${esc(flightLabel(f.dirDeg, LG()))}</b> · ${Math.abs(f.dirDeg).toFixed(0)}°${f.src === 'tap' ? (bg ? ' (по вашето натискане)' : ' (from your tap)') : ''}${f.targetSet ? '' : (bg ? ' · целта е приета в средата на кадъра: задайте я с 🎯' : ' · target taken as the picture centre: set it with 🎯')}`
+    : (bg ? 'Топката не се видя след удара. Натиснете „👆 Покажи топката“ и докоснете топката в полет.' : 'The ball was not seen after impact. Tap “👆 Show the ball” and touch the flying ball.');
+  el.innerHTML = `<div class="card small"><div>${txt}</div><div class="filters tight" style="margin-top:6px">
+    <button class="chip" id="fFind">⛳ ${bg ? 'Намери' : 'Find'}</button><button class="chip" id="fTap">👆 ${bg ? 'Покажи топката' : 'Show the ball'}</button><button class="chip ${settings.dtlTarget ? 'active' : ''}" id="fTarget">🎯 ${bg ? 'Цел' : 'Target'}</button></div>
+    <div class="muted" style="margin-top:4px">${bg ? 'Камерата вижда топката само няколко кадъра: това е посоката на тръгване, не целият полет.' : 'The camera sees the ball for a few frames only: this is the start direction, not the whole flight.'}</div></div>`;
+  $('#fFind').onclick = () => runFlight(V.rec);
+  $('#fTap').onclick = () => setDrawMode('flightTap');
+  $('#fTarget').onclick = () => setDrawMode('flightTarget');
+}
+function drawFlight(rec, ctx, w, h, t) {
+  const f = rec.flight; if (!f || !f.ok || !f.start || t < rec.seg.times.impact - 0.01) return;
+  const lw = Math.max(3, w / 180), sx = f.start.x * w, sy = f.start.y * h;
+  const last = f.pts[f.pts.length - 1], ex = last.x * w - sx, ey = last.y * h - sy, L = Math.hypot(ex, ey) || 1;
+  const far = Math.max(w, h) * 0.8, k = Math.min(1, (t - rec.seg.times.impact) / (0.25 * (rec.ts || 1)));
+  ctx.save(); ctx.lineCap = 'round';
+  ctx.strokeStyle = Math.abs(f.dirDeg) <= 3 ? '#3DDC84' : f.dirDeg > 10 ? '#FF5C5C' : '#FFD166'; ctx.lineWidth = lw;
+  ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = lw;
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + ex / L * far * k, sy + ey / L * far * k); ctx.stroke();
+  if (f.target) { ctx.setLineDash([lw * 2, lw * 2]); ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = lw / 2; ctx.shadowBlur = 0; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(f.target.x * w, f.target.y * h); ctx.stroke(); }
+  ctx.restore();
+}
+
 // ---- drawing tools ----
 const D = { mode: null, pending: null };
 function setDrawMode(mode) {
@@ -722,9 +791,12 @@ function setDrawMode(mode) {
   vc.classList.toggle('drawing', !!mode);
   const bg = LG() === 'bg';
   const hint = mode === 'ball' ? (bg ? 'Натиснете топката на кадъра (при стойката).' : 'Tap the ball on the picture (at address).')
+    : mode === 'flightTap' ? (bg ? 'Натиснете топката в полет на този кадър (след удара).' : 'Tap the flying ball in this picture (after impact).')
+    : mode === 'flightTarget' ? (bg ? 'Натиснете целта: флагчето или точка далеч по линията на целта.' : 'Tap the target: the flag, or a far point on the target line.')
     : mode === 'line' ? (bg ? 'Натиснете две точки, за да начертаете линия.' : 'Tap two points to draw a line.') : '';
   $('#vDrawHint').textContent = hint; $('#vDrawHint').classList.toggle('hidden', !mode);
   if (mode === 'ball' && V.rec.seg.address != null) seekTo(V.rec.seg.times.address);
+  if (mode === 'flightTap') seekTo(V.rec.seg.times.impact + 0.1 * (V.rec.ts || 1));
 }
 vc.addEventListener('pointerdown', async e => {
   if (!D.mode || !V.rec) return;
@@ -732,6 +804,8 @@ vc.addEventListener('pointerdown', async e => {
   const r = vc.getBoundingClientRect();
   const p = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
   if (D.mode === 'ball') { V.rec.ball = p; setDrawMode(null); }
+  else if (D.mode === 'flightTarget') { settings.dtlTarget = p; saveSettings(); setDrawMode(null); await runFlight(V.rec, { quiet: true }); return; }
+  else if (D.mode === 'flightTap') { setDrawMode(null); await flightFromTap(V.rec, p, vv.currentTime); return; }
   else if (!D.pending) { D.pending = p; return; }
   else { (V.rec.lines ||= []).push([D.pending.x, D.pending.y, p.x, p.y]); setDrawMode(null); }
   await store.updateSwing(V.rec);
@@ -790,6 +864,8 @@ function renderViewerInfo() {
     if (C.rec && C.rec.seg.times[c.dataset.k] != null) { v2.pause(); v2.currentTime = C.rec.seg.times[c.dataset.k]; }
     $$('#vPositions .chip').forEach(x => x.classList.toggle('active', x === c));
   });
+  renderFlight();
+  if (rec.view === 'down-the-line' && !rec.flight && !rec.noVideo) setTimeout(() => { if (V.rec === rec) runFlight(rec, { quiet: true }); }, 400);
   // Claude's deep analysis (imported from a claude-review file), above the app's own coach card
   $('#vClaude').innerHTML = noteCard(rec.claude, LG());
   $('#vNavTxt').textContent = $('#vNavTxt').textContent.replace(/ 🧠$/, '') + (rec.claude ? ' 🧠' : '');
@@ -995,6 +1071,7 @@ function swingAnalysisText(rec) {
     L.push(`  ${posName(g).toUpperCase()}`);
     for (const k of ks) L.push(`    ${metricName(k, LG())}: ${fmtMetric(k, m[k], u)} · ${fmtIdeal(k, u) || '–'} · ${mark[metricStatus(k, m[k])] || ''}`);
   }
+  if (rec.flight && rec.flight.ok) L.push('', `${bg ? 'Полет на топката (начало)' : 'Ball flight (start)'}: ${flightLabel(rec.flight.dirDeg, LG())} · ${Math.abs(rec.flight.dirDeg).toFixed(0)}°${rec.flight.src === 'tap' ? (bg ? ' (отбелязано ръчно)' : ' (marked by hand)') : ''}`);
   if (rec.claude) L.push('', ...noteLines(rec.claude, LG()));
   L.push('', bg ? 'КАК Е ИЗМЕРЕНО' : 'HOW THIS WAS MEASURED');
   L.push(bg ? '  AI проследява 33 точки на тялото от едно видео (2D). Стикът и топката не се проследяват. Сантиметрите са от ръста. Ъглите от една камера са приблизителни.'
@@ -1328,20 +1405,25 @@ function shareFileWithTap(file, blob, onSent, { msg = null, text = '', extra = [
   }
 }
 // Sends only swings that were not sent before (each swing keeps a sentAt date). all=true sends everything.
+// mode: false = only new swings, true = all, 'last' = the last batch again (e.g. it went to the wrong chat)
 async function sendToClaude(all = false) {
   const bg = LG() === 'bg';
   const every = await mySwings();
   if (!every.length) return toast(bg ? 'Още няма замахи' : 'No swings yet');
-  const list = all ? every : every.filter(s => !s.sentAt);
-  if (!list.length) return toast(bg ? 'Всички замахи вече са изпратени. За да ги пратите пак: Настройки > Изпрати всички.' : 'All swings were already sent. To send them all again: Settings > Send all.', 5000);
+  let list = all === true ? every : every.filter(s => !s.sentAt);
+  if (all === 'last' || (!all && !list.length)) {
+    const lastAt = Math.max(0, ...every.map(s => s.sentAt || 0));
+    list = every.filter(s => s.sentAt && Math.abs(s.sentAt - lastAt) < 120000);
+  }
+  if (!list.length) return toast(bg ? 'Няма какво да се изпрати.' : 'Nothing to send.', 4000);
   busy(bg ? 'Подготвям замахите за Claude…' : 'Preparing your swings for Claude…');
   const r3 = v => Math.round(v * 1000) / 1000;
   const data = { app: 'golf-swing-coach', version: APP_VERSION, created: new Date().toISOString(), ua: navigator.userAgent,
     golfer: { name: me().name, hand: settings.hand, heightCm: settings.heightCm, lang: LG() }, pose: pose ? { ...pose.stats } : null,
-    note: all ? 'all swings' : `only swings not sent before (${list.length} of ${every.length})`,
+    note: all === true ? 'all swings' : `${list.length} of ${every.length} swings`,
     swings: list.map(({ frames, ...r }) => ({ ...r, frames: frames.map(f => ({ t: r3(f.t), lm: f.lm.map(r3) })) })) };
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-  const file = new File([blob], `${me().name.replace(/[^\p{L}\p{N}]+/gu, '-')}-${all ? 'all' : 'new'}-swings-${list.length}-${dayKey()}.json`, { type: 'application/json' });
+  const file = new File([blob], `${me().name.replace(/[^\p{L}\p{N}]+/gu, '-')}-${all === true ? 'all' : list.every(s => s.sentAt) ? 'again' : 'new'}-swings-${list.length}-${dayKey()}.json`, { type: 'application/json' });
   shareFileWithTap(file, blob, async () => {
     const now = Date.now();
     for (const s of list) { s.sentAt = now; await store.updateSwing(s); }
@@ -1349,6 +1431,45 @@ async function sendToClaude(all = false) {
   });
 }
 $('#btnExportAll').onclick = () => sendToClaude(true);
+// Deep review: the same data + 8 pictures per swing (address, top, transition, impact, 2 frames after
+// impact for the ball, finish). With the pictures Claude also sees the club, the grip and the ball.
+async function sendDeep() {
+  const bg = LG() === 'bg';
+  const every = await mySwings();
+  let list = every.filter(s => !s.sentDeepAt);
+  if (!list.length) { const lastAt = Math.max(0, ...every.map(s => s.sentDeepAt || 0)); list = every.filter(s => s.sentDeepAt && Math.abs(s.sentDeepAt - lastAt) < 120000); }
+  list = list.slice(0, 40);
+  if (!list.length) return toast(bg ? 'Още няма замахи' : 'No swings yet');
+  const r3 = v => Math.round(v * 1000) / 1000, host = $('#busyVideo');
+  const out = [];
+  try {
+    for (let i = 0; i < list.length; i++) {
+      const rec = list[i];
+      busy(bg ? `Снимки за Claude: замах ${i + 1} от ${list.length}…` : `Pictures for Claude: swing ${i + 1} of ${list.length}…`, i / list.length);
+      const pics = {};
+      if (!rec.noVideo) {
+        let v, url;
+        try {
+          const blob = await store.getVideo(rec.id); url = URL.createObjectURL(blob);
+          host.classList.remove('hidden'); v = makeVideo(url, host); await loaded(v); // on screen: iPhone draws only visible videos
+          const T = rec.seg.times, ts = rec.ts || 1, d = 1 / 30 * ts;
+          const want = { address: T.address, top: T.top, transition: T.halfDown ?? (T.top + T.impact) / 2, impact: T.impact, after1: T.impact + 2 * d, after2: T.impact + 4 * d, finish: T.finish };
+          for (const [k, t] of Object.entries(want)) { if (t == null) continue; const c = await grabFrame(v, t, 480); pics[k] = c.toDataURL('image/jpeg', 0.7); }
+        } catch (e) { pics.error = e.message; }
+        finally { try { v?.remove(); } catch {} if (url) URL.revokeObjectURL(url); }
+      }
+      const { frames, ...r } = rec;
+      out.push({ ...r, frames: frames.map(f => ({ t: r3(f.t), lm: f.lm.map(r3) })), pics });
+    }
+  } finally { host.classList.add('hidden'); }
+  const data = { app: 'golf-swing-coach', kind: 'deep', version: APP_VERSION, created: new Date().toISOString(), ua: navigator.userAgent,
+    golfer: { name: me().name, hand: settings.hand, heightCm: settings.heightCm, lang: LG() }, note: `${list.length} swings with pictures`, swings: out };
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const file = new File([blob], `${me().name.replace(/[^\p{L}\p{N}]+/gu, '-')}-deep-${list.length}-${dayKey()}.json`, { type: 'application/json' });
+  shareFileWithTap(file, blob, async () => { const now = Date.now(); for (const s of list) { s.sentDeepAt = now; s.sentAt ||= now; await store.updateSwing(s); } renderLibrary(); },
+    { msg: bg ? `Готово: ${list.length} замаха със снимки (${fmtBytes(blob.size)}). Натиснете „Изпрати“ и изберете чата за голф в Claude.` : `Ready: ${list.length} swings with pictures (${fmtBytes(blob.size)}). Tap Send and pick the golf chat in Claude.` });
+}
+$('#libDeep').onclick = () => sendDeep();
 $('#libSend').onclick = () => sendToClaude(false);
 $('#btnExport').onclick = async () => {
   const all = await mySwings();
