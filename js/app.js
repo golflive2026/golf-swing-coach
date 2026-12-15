@@ -33,7 +33,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.7.2';
+const APP_VERSION = '2.7.3';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -801,7 +801,7 @@ function renderViewerInfo() {
   $('#vCoach').innerHTML = `<div class="card coach-card">
     <div class="cc-row"><span class="cc-score ${scoreClass(rec.score)}">${scoreTxt(rec.score)}</span>
       <div class="cc-meta"><b>${rec.score == null ? (bg ? 'Частичен замах' : 'Partial swing') : (bg ? 'Оценка на движението' : 'Body-motion score')}</b>
-      <span class="muted small">${bg ? 'Ритъм' : 'Rhythm'} ${m.tempo != null ? fmtMetric('tempo', m.tempo, u) : '–'} · ${bg ? 'добре е около 3:1' : 'good is about 3:1'}</span></div></div>
+      <span class="muted small">${m.tempo != null ? (bg ? `Замахът назад трае ${Math.round(m.tempo)} пъти колкото замахът надолу. Добре е 3 пъти.` : `Your backswing takes ${Math.round(m.tempo)} times as long as your downswing. Good is 3 times.`) : ''}</span></div></div>
     ${cs.good.length ? `<div class="cc-good">${cs.good.map(g => `<div>✅ ${esc(g)}</div>`).join('')}</div>` : ''}
     ${cs.fix ? `<div class="cc-fix"><div class="cc-k">${bg ? 'Поправете първо' : 'Fix this first'}</div><b>${esc(cs.fix.title)}</b><div class="small">${esc(cs.fix.line)}</div>
       <div class="fault-cue">“${esc(cs.fix.cue)}”</div></div>` : `<div class="cc-good">👏 ${esc(say(LG(), rec.partial && rec.partial.address === true ? 'walkPartial' : 'walkGood'))}</div>`}

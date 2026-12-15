@@ -476,6 +476,7 @@ export class OverheadStream {
   flush() { if (this.pending) this._finish(); }
   _finish() {
     const F = this.frames, pk = this.pending.k, b = this.ball;
+    const keepAlts = (this.altList || []).filter(a => Math.hypot(a.x - b.x, a.y - b.y) > b.r * 2);
     this.pending = null; this.ball = null; this.cand = null; this.cands = []; this.altList = [];
     // start of the slice: the last frame where the ball was confirmed at rest, minus a little,
     // then back to the last quiet moment with the putter near the ball (address)
@@ -506,6 +507,14 @@ export class OverheadStream {
       }
     }
     if (!res.ok) (this.fails ||= []).push({ t: this.frames[pk]?.t, reason: res.reason, n: slice.length });
+    // imports: the spot we watched was not the ball (it was the putter head: it "moved" but nothing
+    // rolled). Keep watching the other still spots; the real ball rolls later.
+    if (!res.ok && this.alts && keepAlts.length && !this.ball) {
+      const a = keepAlts.shift();
+      this.ball = { x: a.x, y: a.y, r: a.r, since: a.since }; this.ref = a.ref; this.altList = keepAlts;
+      (this.log ||= []).push(['ball*', +F[F.length - 1].t.toFixed(2)]);
+      return; // keep the frames: the stroke is still to come
+    }
     if (res.ok) this.expectR = this.expectR ? this.expectR * 0.7 + b.r * 0.3 : b.r;
     if (res.ok) {
       res.ts = ts; res.t0 = slice[0].t; res.t1 = slice[slice.length - 1].t;

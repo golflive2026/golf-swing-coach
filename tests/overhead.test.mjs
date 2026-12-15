@@ -136,4 +136,24 @@ for (const slow of [1, 4]) {
   st.flush();
   check('stream: best spot takes turns -> the ball is still found and the putt saved', st.putts.length === 1, `${st.putts.length} ${JSON.stringify(st.log)}`);
 }
+
+// import: a round bright spot by the ball (the putter head in other apps' replays) looks more like a
+// ball than the real ball with a line through it, and it moves first (backstroke). The real ball rolls later.
+{
+  const v = overheadPutt({ pre: 1.0, post: 1.2 }), W = v.w, H = v.h, by = Math.round(H * 0.5), bx = W * 0.45;
+  const st = new OverheadStream({ w: W, h: H, alts: true });
+  let lastT = -1;
+  for (const f of v.frames) {
+    if (f.t - lastT < 1 / 31) continue; lastT = f.t;
+    const g = new Uint8Array(f.gray);
+    for (let x = 0; x < W; x++) { g[by * W + x] = 250; g[(by + 1) * W + x] = 250; }
+    const dx = f.t < 1.05 ? 0 : -(f.t - 1.05) * 300; // leaves at the start of the backstroke
+    const cx = bx - 40 + dx, cy = by - 30;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ((x - cx) ** 2 + (y - cy) ** 2 <= 49) g[y * W + x] = 255;
+    st.push(f.t, g);
+  }
+  st.flush();
+  const p0 = st.putts[0];
+  check('import stream: the spot that moves first is not the ball; the real ball is found after it', st.putts.length === 1 && p0 && Math.abs(p0.ball.x * W - bx) < 3, `${st.putts.length} ${JSON.stringify(st.log)}`);
+}
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');

@@ -245,24 +245,24 @@ export function initPutting(X) {
     try { const url = URL.createObjectURL(blob); const v = makeVideo(url); await loaded(v); const c = await grabFrame(v, t, 300); const b = await toBlob(c); v.remove(); URL.revokeObjectURL(url); return b; }
     catch { return null; }
   }
-  async function saveFaceOn({ blob, frames, ar, ts, source, fileName = '', fileDate = null, start = 0, thumb = null }) {
+  async function saveFaceOn({ blob, frames, ar, ts, source, fileName = '', fileDate = null, start = 0, thumb = null, importV = 0 }) {
     const found = findPutts(frames, ar, { ts, hand: S.hand });
     if (!found.length) return null;
     // the putt nearest the clip centre
     const seg = found[0];
     const { metrics } = analyzePutt(frames, ar, seg, { hand: S.hand });
     const rec = finishRec({ id: X.uid(), kind: 'putt', createdAt: Date.now(), day: X.dayKey(), source, view: 'face-on', ar, ts, hand: S.hand, profileId: X.activeId(),
-      frames, seg: { ...seg, times: seg.times }, metrics, start, distance: +S.puttDist, result: [], mime: blob.type, size: blob.size, fileName, fileDate, engine: PUTT_ENGINE });
+      frames, seg: { ...seg, times: seg.times }, metrics, start, distance: +S.puttDist, result: [], mime: blob.type, size: blob.size, fileName, fileDate, importV, engine: PUTT_ENGINE });
     await X.store.saveSwing(rec, blob, thumb || await thumbOf(blob, seg.times.impact));
     return rec;
   }
-  async function saveOverhead({ blob, res, shift, ar, source, fileName = '', fileDate = null, thumb = null, target = null }) {
+  async function saveOverhead({ blob, res, shift, ar, source, fileName = '', fileDate = null, thumb = null, target = null, importV = 0 }) {
     const sh = t => +(t + shift).toFixed(4);
     const times = Object.fromEntries(Object.entries(res.seg.times).map(([k, v]) => [k, sh(v)]));
     const rec = finishRec({ id: X.uid(), kind: 'putt', createdAt: Date.now(), day: X.dayKey(), source, view: 'overhead', ar, ts: res.ts || 1, hand: S.hand, profileId: X.activeId(),
       seg: { times }, metrics: res.metrics, start: Math.max(0, times.address - 0.6 * (res.ts || 1)), distance: +S.puttDist, result: [], stimp: +S.stimp,
       track: { ball: res.ball, axis: res.axis, right: res.right, head: res.head.map(p => ({ ...p, t: sh(p.t) })), ballTrack: res.ballTrack.map(p => ({ ...p, t: sh(p.t) })), marker: res.marker || null, target },
-      mime: blob.type, size: blob.size, fileName, fileDate, engine: PUTT_ENGINE });
+      mime: blob.type, size: blob.size, fileName, fileDate, importV, engine: PUTT_ENGINE });
     await X.store.saveSwing(rec, blob, thumb || await thumbOf(blob, times.impact));
     return rec;
   }
@@ -461,15 +461,22 @@ export function initPutting(X) {
     const cancel = () => { state.cancelled = true; state.video?.pause(); };
     const out = [];
     // already imported (same file name and date): skip, so nothing is saved twice
-    const have = new Set((await myPutts()).filter(r => r.source === 'import' && r.fileName).map(r => `${r.fileName}|${r.fileDate}`));
+    // Videos imported before v2.7.3 may be cut short: importing them again replaces them.
+    const mineAll = (await myPutts()).filter(r => r.source === 'import' && r.fileName);
+    const key = r => `${r.fileName}|${r.fileDate}`;
+    const have = new Set(mineAll.filter(r => r.importV >= 2).map(key));
+    let replaced = 0;
     for (let i = 0; i < files.length && !state.cancelled; i++) {
-      if (have.has(`${files[i].name}|${files[i].lastModified}`)) { out.push({ name: files[i].name, saved: 0, dup: true }); continue; }
+      const k = `${files[i].name}|${files[i].lastModified}`;
+      if (have.has(k)) { out.push({ name: files[i].name, saved: 0, dup: true }); continue; }
+      for (const old of mineAll.filter(r => key(r) === k)) { await X.store.deleteSwing(old.id); replaced++; }
       const r = await importOne(files[i], files.length > 1 ? `${i + 1}/${files.length}: ` : '', state, cancel);
       if (r.ts && r.saved) state.preferTs ||= r.ts;
       out.push(r);
     }
     X.unbusy();
     const dups = out.filter(r => r.dup).length;
+    void replaced;
     const swings = files.filter((f, i) => out[i] && out[i].swing);
     if (swings.length && !state.cancelled) {
       X.toast(LG() === 'bg' ? `${swings.length} видео с пълен замах · внасям ги в Запис` : `${swings.length} full-swing video${swings.length > 1 ? 's' : ''} · importing in Record`, 3500);
@@ -479,6 +486,7 @@ export function initPutting(X) {
     const t = T(), saved = out.reduce((a, r) => a + r.saved, 0);
     $('#puImportReport').innerHTML = `<div class="card"><b>${X.esc(t.imported(saved, files.length))}</b>
       ${dups ? `<div class="small">${LG() === 'bg' ? `${dups} видео вече са внесени · пропуснати` : `${dups} video${dups > 1 ? 's' : ''} already imported · skipped`}</div>` : ''}
+      ${replaced ? `<div class="small">${LG() === 'bg' ? `${replaced} стари пата от същите видеа са заменени с нови, цели` : `${replaced} older putt${replaced > 1 ? 's' : ''} from the same videos replaced by new, complete ones`}</div>` : ''}
       ${out.map(r => `<div class="small muted">${X.esc(r.name)}: ${r.dup ? (LG() === 'bg' ? 'вече е внесено' : 'already imported') : r.swing ? (LG() === 'bg' ? 'пълен замах → раздел Запис' : 'full swing → Record tab') : r.error ? 'error: ' + X.esc(r.error) : r.saved ? X.esc(t.found(r.saved, r.view === 'overhead' ? t.viewO : t.viewF, r.ts)) + (r.marker ? ' · ' + t.marker : '') : t.noneFound}</div>`).join('')}
       ${saved ? '' : `<p class="small muted">${X.esc(t.tsHint)}</p>`}</div>`;
     if (saved) speakSession(true);
@@ -613,11 +621,15 @@ export function initPutting(X) {
             const a = whole ? 0 : Math.max(0, s.times.address - 0.6 * r.ts), b = whole ? dur : Math.min(dur, s.times.finish + 0.6 * r.ts);
             const clip = await cutClip(v, a, b, { quality: S.quality });
             const fr = faceFrames.filter(f => f.t >= a - 0.05 && f.t <= b + 0.05).map(f => ({ t: +(f.t - a + clip.offset).toFixed(4), lm: f.lm }));
-            const rec = await saveFaceOn({ blob: clip.blob, frames: fr, ar, ts: r.ts, source: 'import', fileName: file.name, fileDate: file.lastModified, start: Math.max(0, fr[0]?.t ?? 0) });
+            const rec = await saveFaceOn({ blob: clip.blob, frames: fr, ar, ts: r.ts, source: 'import', fileName: file.name, fileDate: file.lastModified, start: Math.max(0, fr[0]?.t ?? 0), importV: 2 });
             if (rec) { r.saved++; P.session.push(rec); P.lastId = rec.id; }
           }
         } else {
           if (stream) stream.flush();
+          if (dur <= 12 && pend.length > 1) { // one putt per short export: keep the one where the ball rolled farthest
+            const roll = q => Math.max(0, ...(q.ballTrack || []).map(p => Math.hypot((p.x - q.ball.x) * w, (p.y - q.ball.y) * h)));
+            pend.sort((a, b) => roll(b) - roll(a)); pd.dropped = pend.length - 1; pend.length = 1;
+          }
           Object.assign(pd, { frames: stream ? stream.frames.length : 0, ball: !!(stream && (stream.ball || stream.putts.length)), found: pend.length, fails: stream && stream.fails, log: stream && stream.log, wh: [w, h] });
           if (!pend.length) continue;
           r.view = 'overhead';
@@ -629,7 +641,7 @@ export function initPutting(X) {
             const whole = dur <= 12 && pend.length === 1;
             const a = whole ? 0 : Math.max(0, res.seg.times.address - 1.0 * ts), b = whole ? dur : Math.min(dur, res.seg.times.finish + 1.2 * ts);
             const clip = await cutClip(v, a, b, { quality: S.quality });
-            const rec = await saveOverhead({ blob: clip.blob, res, shift: clip.offset - a, ar, source: 'import', fileName: file.name, fileDate: file.lastModified });
+            const rec = await saveOverhead({ blob: clip.blob, res, shift: clip.offset - a, ar, source: 'import', fileName: file.name, fileDate: file.lastModified, importV: 2 });
             if (rec) { r.saved++; P.session.push(rec); P.lastId = rec.id; }
           }
         }
