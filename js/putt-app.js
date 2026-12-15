@@ -839,7 +839,7 @@ export function initPutting(X) {
       const m = rec.metrics, cs = puttSummary(rec, u);
       const top = [`${t.putt} ${rec.score}`, rec.distance ? mTxt(rec.distance, LG()) : '', rec.view === 'overhead' ? t.viewO : t.viewF,
         Number.isFinite(m.rhythm) ? `${bg ? 'ритъм' : 'rhythm'} ${fmtPutt('rhythm', m.rhythm, u)}` : '', (rec.result || []).map(k => t.res[k]).join(' ')].filter(Boolean).join(' · ');
-      const t0 = rec.start || 0, t1 = Math.min(v.duration || 1e9, endT(rec));
+      const t0 = startT(rec), t1 = Math.min(v.duration || 1e9, endT(rec));
       const out = await renderShareVideo({
         video: v, t0, t1, slow: 2,
         draw: (ctx, tt, w, h) => {
@@ -897,7 +897,7 @@ export function initPutting(X) {
     await loaded(pv);
     $('#pvStage').style.aspectRatio = `${pv.videoWidth} / ${pv.videoHeight}`;
     pc.width = pv.videoWidth; pc.height = pv.videoHeight;
-    pv.currentTime = rec.start || 0; pv.playbackRate = VW.speed;
+    pv.currentTime = startT(rec); pv.playbackRate = VW.speed;
     renderInfo();
     // redraw only when something changes (saves battery while paused)
     cancelAnimationFrame(VW.raf); clearTimeout(VW.idleT); let lastKey = '';
@@ -942,12 +942,15 @@ export function initPutting(X) {
       }
     }
   }
-  const endT = rec => (rec.seg.times.finish ?? rec.seg.times.impact) + 0.6 * (rec.ts || 1);
+  // a short export kept whole (PuttMotion, PuttrLab) plays from its start to its end, not only the part we found
+  const wholeClip = rec => rec.source === 'import' && rec.importV >= 2 && pv.duration && pv.duration <= 12.5;
+  const startT = rec => wholeClip(rec) ? 0 : rec.start || 0;
+  const endT = rec => wholeClip(rec) ? pv.duration - 0.05 : (rec.seg.times.finish ?? rec.seg.times.impact) + 0.6 * (rec.ts || 1);
   function draw() {
     const rec = VW.rec; if (!rec) return;
     const t = pv.currentTime, w = pc.width, h = pc.height;
-    if (!pv.paused && t > endT(rec)) pv.currentTime = rec.start || 0;
-    $('#pvScrub').value = Math.round((t - (rec.start || 0)) / Math.max(0.01, endT(rec) - (rec.start || 0)) * 1000);
+    if (!pv.paused && t > endT(rec)) pv.currentTime = startT(rec);
+    $('#pvScrub').value = Math.round((t - startT(rec)) / Math.max(0.01, endT(rec) - startT(rec)) * 1000);
     pctx.clearRect(0, 0, w, h);
     drawPuttOverlay(pctx, rec, t, w, h, $('#pvLines').checked);
     let label = '';
@@ -959,7 +962,7 @@ export function initPutting(X) {
   $('#pvPlay').onclick = () => { if (pv.paused) { pv.playbackRate = VW.speed; pv.play(); $('#pvPlay').textContent = T().pause; } else { pv.pause(); $('#pvPlay').textContent = T().play; } };
   $('#pvPrev').onclick = () => seekTo(pv.currentTime - 1 / 30);
   $('#pvNext').onclick = () => seekTo(pv.currentTime + 1 / 30);
-  $('#pvScrub').oninput = e => { const r = VW.rec; if (r) seekTo((r.start || 0) + (+e.target.value / 1000) * (endT(r) - (r.start || 0))); };
+  $('#pvScrub').oninput = e => { const r = VW.rec; if (r) seekTo(startT(r) + (+e.target.value / 1000) * (endT(r) - startT(r))); };
   $$('#pvSpeeds .chip[data-s]').forEach(c => c.onclick = () => { VW.speed = +c.dataset.s; pv.playbackRate = VW.speed; $$('#pvSpeeds .chip[data-s]').forEach(x => x.classList.toggle('active', x === c)); });
   ['input', 'change', 'click'].forEach(ev => $('#pviewer').addEventListener(ev, () => { VW.dirty = (VW.dirty || 0) + 1; }, { passive: true }));
   $('#pvClose').onclick = () => { stopSpeaking(); pv.pause(); cancelAnimationFrame(VW.raf); clearTimeout(VW.idleT); P.scrollBack = true; $('#pviewer').classList.add('hidden'); renderList(); };
