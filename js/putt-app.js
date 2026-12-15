@@ -2,7 +2,7 @@
 // PuttrLab or any overhead export), session (distance, results, metronome), library, viewer, coach.
 import { findPutts, isUprightBody, fullSwingFrames, analyzePutt, puttConsistency, puttStatus, PUTT_METRICS, PUTT_POSITIONS } from './putt-engine.js';
 import { detectPuttFaults, puttScore, puttFaultText, puttMetricName, puttMetricWhat, fmtPutt, puttIdeal, puttCue, puttSummary, puttSessionText, puttMeta, FAULT_METRIC } from './putt-coach.js';
-import { OverheadStream, findBall } from './topdown.js';
+import { OverheadStream, findBall, findMatLine } from './topdown.js';
 import { PuttCapture } from './live-putt.js';
 import { loadAruco, makeMarkerReader } from './marker.js';
 import { drawSkeleton } from './draw.js';
@@ -38,10 +38,11 @@ const PU = {
     camErr: 'Camera permission needed: ', modelErr: 'Could not load the AI model: ', sessSaid: n => `Session of ${n} putts.`, again: 'Send all putts to Claude (again)',
     pos: { address: 'Address', top: 'Top', impact: 'Impact', finish: 'Finish' }, walkGood: 'Good putt.', listen: '🔊 Listen',
     tsHint: 'If the times look 2, 4 or 8 times too slow, the video is slow motion: the app finds that by itself from the stroke.',
-    setZone: '⊙ Ball spot', setTarget: '🎯 Target line', setLevel: '📐 Level',
+    setZone: '⊙ Ball spot', setTarget: '🎯 Target line', setLevel: '📐 Level', setAuto: '🪄 Mat line',
+    autoHint: 'I found the line printed on your mat (yellow). If the target is the other way, tap ⇄. Tap 🎯 to set it yourself.',
     tapZone: 'Tap the screen where the ball lies. I look for the ball only in this circle (not on your shoes).',
     tapTarget: 'Tap the target on the screen: the hole, or the far end of an alignment stick laid on the target line.',
-    setupHint: z => z ? 'Ball spot ✓ · set the target line once with an alignment stick, then every putt is measured against it.' : 'Overhead setup: 1) Level the phone. 2) Tap ⊙ and mark the ball spot. 3) Tap 🎯 and mark the target.',
+    setupHint: z => z ? 'Ball spot ✓ · put the ball on the mat line: I find the line by myself (🪄), or tap 🎯.' : 'Overhead setup: 1) Level the phone (📐). 2) Put the ball on the line of the mat. I find the ball spot and the line by myself. Or tap ⊙ / 🎯.',
     levelOk: a => `Level ✓ ${a.toFixed(1)}°`, levelBad: a => `Tilted ${a.toFixed(1)}° · make the phone flat`, levelNo: 'No tilt sensor here',
     pill2: { tilt: 'Phone is tilted · make it flat (📐)', outZone: 'Put the ball in the circle' },
     practice: '🎯 Practice', library: '▤ Putt library', shareVid: '📤 Share video + advice', diag: '📤 Problem or missed putt? Send a putting report to Claude', more: 'Show more',
@@ -65,10 +66,11 @@ const PU = {
     camErr: 'Нужно е разрешение за камерата: ', modelErr: 'AI моделът не се зареди: ', sessSaid: n => `Тренировка от ${n} пата.`, again: 'Изпрати всички патове на Claude (отново)',
     pos: { address: 'Стойка', top: 'Горе', impact: 'Удар', finish: 'Финал' }, walkGood: 'Добър пат.', listen: '🔊 Чуй',
     tsHint: 'Ако времената са 2, 4 или 8 пъти по-бавни, видеото е забавено: приложението само го разпознава от удара.',
-    setZone: '⊙ Място на топката', setTarget: '🎯 Линия към целта', setLevel: '📐 Ниво',
+    setZone: '⊙ Място на топката', setTarget: '🎯 Линия към целта', setLevel: '📐 Ниво', setAuto: '🪄 Линия от постелката',
+    autoHint: 'Намерих линията, отпечатана на постелката (жълта). Ако целта е на другата страна, натиснете ⇄. С 🎯 я задавате сами.',
     tapZone: 'Докоснете екрана там, където е топката. Търся топката само в този кръг (не по обувките).',
     tapTarget: 'Докоснете целта на екрана: дупката или далечния край на пръчка, поставена по линията към целта.',
-    setupHint: z => z ? 'Мястото на топката ✓ · задайте веднъж линията към целта с пръчка; после всеки пат се мери спрямо нея.' : 'Настройка отгоре: 1) Изравнете телефона. 2) Натиснете ⊙ и отбележете мястото на топката. 3) Натиснете 🎯 и отбележете целта.',
+    setupHint: z => z ? 'Мястото на топката ✓ · сложете топката на линията на постелката: намирам линията сам (🪄), или натиснете 🎯.' : 'Настройка отгоре: 1) Изравнете телефона (📐). 2) Сложете топката на линията на постелката. Намирам мястото и линията сам. Или натиснете ⊙ / 🎯.',
     levelOk: a => `Ниво ✓ ${a.toFixed(1).replace('.', ',')}°`, levelBad: a => `Наклон ${a.toFixed(1).replace('.', ',')}° · изправете телефона хоризонтално`, levelNo: 'Няма сензор за наклон',
     pill2: { tilt: 'Телефонът е наклонен · изравнете го (📐)', outZone: 'Сложете топката в кръга' },
     practice: '🎯 Тренировка', library: '▤ Библиотека патове', shareVid: '📤 Сподели видео + съвет', diag: '📤 Проблем или пропуснат пат? Изпрати доклад за патването на Claude', more: 'Покажи още',
@@ -122,9 +124,9 @@ export function initPutting(X) {
     $('#puEmptyText').innerHTML = P.view === 'overhead' ? t.emptyO : t.emptyF; $('#puEmptyIcon').textContent = P.view === 'overhead' ? '📱 ⬇️ ⛳' : '📱 ⟶ 🧍';
     $('#puStimpRow').classList.toggle('hidden', P.view !== 'overhead');
     $('#puSetup').classList.toggle('hidden', P.view !== 'overhead'); $('#puSetupHint').classList.toggle('hidden', P.view !== 'overhead');
-    $('#puSetZone').textContent = t.setZone; $('#puSetTarget').textContent = t.setTarget; $('#puSetLevel').textContent = t.setLevel;
-    $('#puSetupHint').textContent = P.tap === 'zone' ? t.tapZone : P.tap === 'target' ? t.tapTarget : t.setupHint(!!S.puttSetup.zone);
-    $$('#puSetup .chip').forEach(c => c.classList.toggle('active', !!(c.dataset.s === P.tap || (c.dataset.s === 'zone' && !P.tap && !!S.puttSetup.zone) || (c.dataset.s === 'target' && !P.tap && !!S.puttSetup.target) || (c.dataset.s === 'level' && P.levelOn))));
+    $('#puSetZone').textContent = t.setZone; $('#puSetTarget').textContent = t.setTarget; $('#puSetLevel').textContent = t.setLevel; $('#puSetAuto').textContent = t.setAuto;
+    $('#puSetupHint').textContent = P.tap === 'zone' ? t.tapZone : P.tap === 'target' ? t.tapTarget : !S.puttSetup.target && P.autoTarget ? t.autoHint : t.setupHint(!!(S.puttSetup.zone || P.autoZone));
+    $$('#puSetup .chip').forEach(c => c.classList.toggle('active', !!(c.dataset.s === P.tap || (c.dataset.s === 'zone' && !P.tap && !!S.puttSetup.zone) || (c.dataset.s === 'target' && !P.tap && !!S.puttSetup.target) || (c.dataset.s === 'level' && P.levelOn) || (c.dataset.s === 'auto' && S.puttSetup.auto !== false))));
     if (!P.on) pill(t.off);
     $('#pvFixH').textContent = t.fix; $('#pvMeasH').textContent = t.meas; $('#pvDelete').textContent = t.del; $('#pvResL').textContent = t.result; $('#pvLinesL').textContent = t.lines;
     $('#puDist').innerHTML = DISTS.map(d => `<button class="chip ${+S.puttDist === d ? 'active' : ''}" data-d="${d}">${mTxt(d, LG())}</button>`).join('');
@@ -145,7 +147,15 @@ export function initPutting(X) {
   // position, a target line set once with an alignment stick, and a level camera) ----------
   $$('#puSetup .chip').forEach(c => c.onclick = async () => {
     const k = c.dataset.s;
-    if (k === 'reset') { S.puttSetup = { zone: null, target: null }; X.saveSettings(); P.tap = null; applyCamSetup(); applyText(); return; }
+    if (k === 'reset') { S.puttSetup = { zone: null, target: null }; P.autoZone = P.autoTarget = null; if (P.cap) { P.cap.roi = null; P.cap.ball = null; P.cap.cands = []; } X.saveSettings(); P.tap = null; applyCamSetup(); applyText(); return; }
+    if (k === 'auto') { S.puttSetup.auto = S.puttSetup.auto === false; X.saveSettings(); applyText(); return; }
+    if (k === 'flip') { // the other way along the line
+      S.puttSetup.flip = !S.puttSetup.flip;
+      const tg = S.puttSetup.target, z = S.puttSetup.zone || P.autoZone;
+      if (tg && z) S.puttSetup.target = { x: 2 * z.x - tg.x, y: 2 * z.y - tg.y };
+      else if (P.autoTarget && z) P.autoTarget = { x: 2 * z.x - P.autoTarget.x, y: 2 * z.y - P.autoTarget.y };
+      X.saveSettings(); applyText(); return;
+    }
     if (k === 'level') { await levelOn(); applyText(); return; }
     P.tap = P.tap === k ? null : k; applyText();
   });
@@ -180,10 +190,12 @@ export function initPutting(X) {
     });
   }
   // angle (degrees, + = right of the target) of the stroke line, start line and path vs the target line
+  // the target: the one you tapped, else the line printed on the mat (found by itself)
+  const target = () => S.puttSetup.target || (S.puttSetup.auto !== false ? P.autoTarget : null) || null;
   function targetMetrics(res, ar) {
-    const z = S.puttSetup, b = res.ball;
-    if (!z.target || !b || !res.axis || !res.right) return;
-    const tx = (z.target.x - b.x) * ar, ty = z.target.y - b.y, L = Math.hypot(tx, ty);
+    const b = res.ball, tg = target();
+    if (!tg || !b || !res.axis || !res.right) return;
+    const tx = (tg.x - b.x) * ar, ty = tg.y - b.y, L = Math.hypot(tx, ty);
     if (L < 0.05) return;
     const rel = Math.atan2(-((tx / L) * res.right.x + (ty / L) * res.right.y), (tx / L) * res.axis.x + (ty / L) * res.axis.y) * 180 / Math.PI;
     if (Math.abs(rel) > 30) return; // the target is not along the stroke: set wrong
@@ -338,12 +350,29 @@ export function initPutting(X) {
       P.markerT = 0; P.markerSeen = null;
       const z = S.puttSetup.zone;
       P.cap = new OverheadStream({ w, h, ts: 1, hand: S.hand, stimp: +S.stimp, maxFrames: 420, reader: P.reader, roi: z ? { x: z.x * w, y: z.y * h, r: 0.22 * w } : null,
-        onBall: () => pill(t.pill.ballOk, 'armed'),
+        stillLooks: 12, rollLooks: 4,
+        onBall: (ball, gray) => {
+          pill(t.pill.ballOk, 'armed');
+          // the ball spot and the mat's printed line, found by themselves (a tap still wins)
+          if (!S.puttSetup.zone && !P.autoZone) { P.autoZone = { x: ball.x / w, y: ball.y / h }; P.cap.roi = { x: ball.x, y: ball.y, r: 0.3 * w }; }
+          if (!S.puttSetup.target && S.puttSetup.auto !== false) {
+            const L = findMatLine(gray, w, h, ball);
+            // only a clear printed line that runs under (or right next to) the ball
+            if (L && L.votes >= 80 && Math.abs(ball.x * L.nx + ball.y * L.ny - L.rho) < ball.r * 3) {
+              // the target is on the side with more mat in the picture (unless flipped)
+              const room = s => { let k = 0; while (k < 2000) { const x = ball.x + L.ux * s * k, y = ball.y + L.uy * s * k; if (x < 0 || y < 0 || x >= w || y >= h) break; k += 2; } return k; };
+              let sgn = room(1) >= room(-1) ? 1 : -1; if (S.puttSetup.flip) sgn = -sgn;
+              const D = 0.6 * Math.min(room(sgn), 400);
+              P.autoTarget = { x: (ball.x + L.ux * sgn * D) / w, y: (ball.y + L.uy * sgn * D) / h };
+            }
+          }
+          applyText();
+        },
         onPutt: res => {
           const T0 = res.seg.times;
           const c0 = Math.max(res.t0, T0.address - 0.8), c1 = (T0.finish ?? T0.impact) + 1.0;
           targetMetrics(res, P.ar);
-          saveLive(c0, c1, T0.impact, (blob, start, thumb) => saveOverhead({ blob, res, shift: -start, ar: P.ar, source: 'live', thumb, target: S.puttSetup.target }));
+          saveLive(c0, c1, T0.impact, (blob, start, thumb) => saveOverhead({ blob, res, shift: -start, ar: P.ar, source: 'live', thumb, target: target() }));
         } });
       pill(t.pill.ball);
     }
@@ -370,7 +399,7 @@ export function initPutting(X) {
   }
   // ball spot (circle), target line (dashed, through the ball spot or the ball) on the live picture
   function drawSetup(ctx, W, H, ball) {
-    const z = S.puttSetup.zone, tg = S.puttSetup.target, lw = Math.max(2, W / 260);
+    const z = S.puttSetup.zone || P.autoZone, tg = target(), lw = Math.max(2, W / 260);
     ctx.save(); ctx.lineWidth = lw;
     if (z) { ctx.setLineDash([lw * 3, lw * 3]); ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.beginPath(); ctx.arc(z.x * W, z.y * H, 0.22 * W, 0, 7); ctx.stroke(); }
     const o = ball || z;

@@ -34,7 +34,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.9';
+const APP_VERSION = '2.9.1';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -79,7 +79,7 @@ const ui = k => (UI[LG()] || UI.en)[k] ?? UI.en[k];
 // straight down the HAND line (not the ball line: that hides an over-the-top move), level, ~3 m away.
 const FILM = {
   en: `<ol>
-    <li><b>Down-the-line (the coaches' main view)</b>: phone on a tripod at the height of your <b>hands</b> at address, level, about 3 m behind you, pointing <b>along the line of your hands</b> to the target, parallel to your toes. Not on the ball line and not up at chest height: those angles hide an over-the-top move and the hand path. Shows: posture, <b>hand path</b> (do the hands pass the back pocket?), early extension, shanks, ball start.</li>
+    <li><b>Down-the-line (the coaches' main view)</b>: phone on a tripod at the height of your <b>hands</b> at address, level, about 3 m behind you, pointing <b>along the line of your hands</b> to the target, parallel to your toes. Not on the ball line and not up at chest height: those angles hide an over-the-top move and the hand path. Shows: posture, <b>hand path</b> (do the hands pass the right front pocket?), early extension, shanks, ball start.</li>
     <li><b>Face-on</b>: phone at hand height, about 3 m in front of you, square to the target line, centred on the <b>middle of your stance</b> (lay a stick from the middle of your stance to the phone). Shows: sway, slide, head, turn, weight shift, ball position.</li>
     <li>Head, feet <i>and</i> the whole club must be in the picture, also at the top. Good light, no back light.</li>
     <li>Just hit balls. Recording starts when you settle at address and stops after your finish.</li>
@@ -87,7 +87,7 @@ const FILM = {
     <li>Tag every shot (Good / Shank / Right…). Then the app learns which moves make your misses.</li>
   </ol>`,
   bg: `<ol>
-    <li><b>Отзад по линията (главният изглед на треньорите)</b>: телефонът на статив на височината на <b>ръцете</b> в стойката, хоризонтално, на около 3 м зад вас, насочен <b>по линията на ръцете</b> към целта, успоредно на пръстите на краката. Не по линията на топката и не високо на гърдите: така се скрива движението отгоре-навън и пътят на ръцете. Показва: стойката, <b>пътя на ръцете</b> (минават ли покрай задния джоб?), ранното изправяне, шанка, тръгването на топката.</li>
+    <li><b>Отзад по линията (главният изглед на треньорите)</b>: телефонът на статив на височината на <b>ръцете</b> в стойката, хоризонтално, на около 3 м зад вас, насочен <b>по линията на ръцете</b> към целта, успоредно на пръстите на краката. Не по линията на топката и не високо на гърдите: така се скрива движението отгоре-навън и пътят на ръцете. Показва: стойката, <b>пътя на ръцете</b> (минават ли покрай десния преден джоб?), ранното изправяне, шанка, тръгването на топката.</li>
     <li><b>Отпред</b>: телефонът на височината на ръцете, на около 3 м пред вас, под прав ъгъл на линията на целта, точно срещу <b>средата на стойката</b> (сложете пръчка от средата на стойката към телефона). Показва: плъзгане назад и напред, главата, завъртането, преноса на тежестта, мястото на топката.</li>
     <li>Главата, краката <i>и</i> целият стик трябва да се виждат, и горе. Добра светлина, без светлина в гръб.</li>
     <li>Просто удряйте. Записът започва, когато застанете в стойка, и спира след финала.</li>
@@ -739,8 +739,8 @@ function drawViewer() {
   }
 }
 
-// ---- hand path (down-the-line): up = blue, down = orange; the ring is the back pocket at address.
-// Coaches want the hands to come down close and pass in front of the back pocket.
+// ---- hand path (down-the-line): up = blue, down = orange; the ring is the right front pocket at address.
+// Coaches want the hands to come down close and pass in front of the right front pocket.
 function drawHandPath(rec, ctx, w, h, t) {
   const g = rec.seg, fr = rec.frames; if (g.address == null || g.top == null) return;
   const H = f => [(f.lm[45] + f.lm[48]) / 2 * w, (f.lm[46] + f.lm[49]) / 2 * h];

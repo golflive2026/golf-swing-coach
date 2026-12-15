@@ -402,8 +402,8 @@ export function pickOverheadTs(videoTotal, prefer = null) {
 const medDiff = (a, b) => { const d = new Array(a.length); for (let i = 0; i < a.length; i++) d[i] = Math.abs(a[i] - b[i]); d.sort((x, y) => x - y); return d[d.length >> 1]; };
 
 export class OverheadStream {
-  constructor({ w, h, ts = null, preferTs = null, hand = 'R', stimp = 10, maxFrames = 600, reader = null, onPutt = null, onBall = null, alts = false, roi = null }) {
-    Object.assign(this, { w, h, fixedTs: ts, preferTs, hand, stimp, maxFrames, reader, onPutt, onBall, alts, roi });
+  constructor({ w, h, ts = null, preferTs = null, hand = 'R', stimp = 10, maxFrames = 600, reader = null, onPutt = null, onBall = null, alts = false, roi = null, stillLooks = 5, rollLooks = 1 }) {
+    Object.assign(this, { w, h, fixedTs: ts, preferTs, hand, stimp, maxFrames, reader, onPutt, onBall, alts, roi, stillLooks, rollLooks });
     this.frames = []; this.ball = null; this.cand = null; this.lastCheck = -1e9; this.ref = null; this.pending = null; this.putts = [];
   }
   _region(gray, b) {
@@ -419,6 +419,7 @@ export class OverheadStream {
     const tsGuess = this.fixedTs || this.preferTs || 1;
     if (!this.ball) {
       if (t - this.lastCheck < 0.08 * tsGuess) return;
+      if (this.cooldown && t < this.cooldown) return; // right after a putt the last ball may still be rolling
       this.lastCheck = t;
       // every ball-like spot is followed; the first that lies still for 5 looks (~0.4 s) is the ball.
       // (Following only the best one fails when two spots take turns being "best": ball and putter.)
@@ -432,19 +433,22 @@ export class OverheadStream {
       for (const q of this.cands || []) if (q.n >= 2 && !next.some(z => z.id === q.id) && (q.miss || 0) < 2) next.push({ ...q, miss: (q.miss || 0) + 1 }); // one missed look is OK
       for (const q of next) if (cs.some(c => Math.hypot(q.x - c.x, q.y - c.y) < q.r * 0.5)) q.miss = 0;
       this.cands = next;
-      const ok = next.filter(q => q.n >= 5 && !q.miss).sort((p, q) => q.sc - p.sc);
+      const ok = next.filter(q => q.n >= (this.stillLooks || 5) && !q.miss).sort((p, q) => q.sc - p.sc);
       if (ok.length) {
         const b = ok[0];
         this.ball = { x: b.x, y: b.y, r: b.r, since: t }; (this.log ||= []).push(['ball', +t.toFixed(2)]); this.ref = this._region(gray, this.ball); this.cands = [];
         if (this.alts) this.altList = ok.slice(1).map(q => ({ x: q.x, y: q.y, r: q.r, n: q.n, since: t, ref: this._region(gray, q) }));
-        this.onBall && this.onBall(this.ball);
+        this.onBall && this.onBall(this.ball, gray);
       }
       return;
     }
     if (!this.pending) {
       // median change: a drawn line through the ball that changes colour is not the ball moving
+      // the ball area must stay changed for 3 looks in a row (a putter or a foot passing by is brief)
       const cur = this._region(gray, this.ball);
-      if (cur.length && medDiff(cur, this.ref) > 40) { this.pending = { t, k: F.length - 1 }; (this.log ||= []).push(['roll', +t.toFixed(2)]); return; }
+      this.chg = cur.length && medDiff(cur, this.ref) > 40 ? (this.chg || 0) + 1 : 0;
+      if (this.chg === 1) this.chgK = { t, k: F.length - 1 };
+      if (this.chg >= (this.rollLooks || 1)) { this.chg = 0; this.pending = { ...this.chgK }; (this.log ||= []).push(["roll", +this.chgK.t.toFixed(2)]); return; }
       // imports: other round, still, bright things may be the real ball (app logos, mat dots, a
       // second ball). Watch them too; the one that rolls away is the ball.
       if (this.alts) {
@@ -519,9 +523,63 @@ export class OverheadStream {
     if (res.ok) {
       res.ts = ts; res.t0 = slice[0].t; res.t1 = slice[slice.length - 1].t;
       this.putts.push(res); this.onPutt && this.onPutt(res, slice);
+      this.cooldown = slice[slice.length - 1].t + 0.5 * ts;
       if (!this.fixedTs) this.preferTs = this.preferTs || ts;
     }
     // keep only the newest frames
     this.frames = F.slice(-3);
   }
+}
+
+// Putting mats have printed straight lines (aim lines, edges). Find the strongest straight line near
+// the ball: it gives the target line without any tapping. Hough transform on edge pixels.
+// Returns { ux, uy, votes } (unit direction in pixels) or null.
+export function findMatLine(gray, w, h, ball = null) {
+  const T = 180, dr = 2, R = Math.ceil(Math.hypot(w, h) / dr), acc = new Uint32Array(T * (2 * R + 1));
+  const cs = new Float32Array(T), sn = new Float32Array(T);
+  for (let a = 0; a < T; a++) { cs[a] = Math.cos(a * Math.PI / T); sn[a] = Math.sin(a * Math.PI / T); }
+  // strong edges (Sobel); each edge votes only near its own orientation
+  let n = 0;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    const gx = (gray[i - w + 1] + 2 * gray[i + 1] + gray[i + w + 1]) - (gray[i - w - 1] + 2 * gray[i - 1] + gray[i + w - 1]);
+    const gy = (gray[i + w - 1] + 2 * gray[i + w] + gray[i + w + 1]) - (gray[i - w - 1] + 2 * gray[i - w] + gray[i - w + 1]);
+    if (gx * gx + gy * gy < 200 * 200) continue;
+    if (ball && Math.hypot(x - ball.x, y - ball.y) < ball.r * 2.5) continue; // not the ball's own edge
+    n++;
+    const a0 = Math.round(((Math.atan2(gy, gx) + 2 * Math.PI) % Math.PI) / Math.PI * T);
+    for (let d = -6; d <= 6; d++) { const a = ((a0 + d) % T + T) % T, r = Math.round((x * cs[a] + y * sn[a]) / dr) + R; acc[a * (2 * R + 1) + r]++; }
+  }
+  if (n < 50) return null;
+  let best = null;
+  for (let a = 0; a < T; a++) for (let r = 0; r <= 2 * R; r++) {
+    const o = a * (2 * R + 1), v = acc[o + r] + (r > 0 ? acc[o + r - 1] : 0) + (r < 2 * R ? acc[o + r + 1] : 0); if (v < 40) continue;
+    const rho = (r - R) * dr;
+    // near the ball counts double: the aim line under the ball is the one we want
+    const dBall = ball ? Math.abs(ball.x * cs[a] + ball.y * sn[a] - rho) : 0;
+    const score = v * (ball ? (dBall < ball.r * 4 ? 2 : dBall < Math.min(w, h) * 0.25 ? 1 : 0.3) : 1);
+    if (!best || score > best.score) best = { a, rho, v, score };
+  }
+  if (!best) return null;
+  let ang = best.a * Math.PI / T; // normal direction; the line runs at ang + 90°
+  // refine (3 rounds): straight-line fit (PCA) through the edge pixels close to the line
+  let rho = best.rho, fit = null;
+  for (let round = 0; round < 5; round++) {
+    let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, m = 0;
+    const nx0 = Math.cos(ang), ny0 = Math.sin(ang), band = [12, 8, 5, 3, 3][round];
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      if (Math.abs(x * nx0 + y * ny0 - rho) > band) continue;
+      const i = y * w + x, gx = gray[i + 1] - gray[i - 1], gy = gray[i + w] - gray[i - w];
+      if (gx * gx + gy * gy < 50 * 50) continue;
+      if (ball && Math.hypot(x - ball.x, y - ball.y) < ball.r * 2.5) continue;
+      m++; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
+    }
+    if (m <= 20) break;
+    const mx = sx / m, my = sy / m, cxx = sxx / m - mx * mx, cyy = syy / m - my * my, cxy = sxy / m - mx * my;
+    const dir = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
+    ang = dir + Math.PI / 2; rho = mx * Math.cos(ang) + my * Math.sin(ang);
+    fit = { ux: Math.cos(dir), uy: Math.sin(dir), votes: best.v, rho, nx: Math.cos(ang), ny: Math.sin(ang) };
+  }
+  if (fit) return fit;
+  return { ux: -Math.sin(ang), uy: Math.cos(ang), votes: best.v, rho: best.rho, nx: Math.cos(ang), ny: Math.sin(ang) };
 }

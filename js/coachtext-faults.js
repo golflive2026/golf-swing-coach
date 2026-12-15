@@ -360,28 +360,28 @@ export const FAULT_TEXT = {
   },
   hands_away: {
     en: {
-      title: 'Your hands go down far from your body (not past your back pocket)',
-      cue: 'Back elbow to the back pocket. Hands close.',
-      why: 'From the top your hands and arms start first. They go down far from your body, out toward the ball. Your hips turn a little, but the hands do not come in. Then the club comes from outside and the neck of the club can hit the ball. Good players bring the hands down close: they pass in front of the back pocket.',
+      title: 'Your hands go down far from your body (not past your right front pocket)',
+      cue: 'Back elbow to your right front pocket. Hands close.',
+      why: 'From the top your hands and arms start first. They go down far from your body, out toward the ball. Your hips turn a little, but the hands do not come in. Then the club comes from outside and the neck of the club can hit the ball. Good players bring the hands down close: they pass in front of the right front pocket.',
       steps: [
         'At the top, let your back elbow drop down to your side first.',
-        'Feel your hands fall straight down, close to your back pocket.',
+        'Feel your hands fall straight down, close to your right front pocket.',
         'Only then turn your chest to the target.',
         'Keep your grip and arms soft. Hard arms throw the club out.',
       ],
-      drill: 'Pocket drill. Do slow swings without a ball. Stop halfway down: your hands must be in front of your back pocket, a hand-width from your leg. Do 10. Then hit half shots with the same feeling. Also: put a headcover 3 cm outside the ball and do not touch it.',
+      drill: 'Pocket drill. Do slow swings without a ball. Stop halfway down: your hands must be in front of your right front pocket, a hand-width from your leg. Do 10. Then hit half shots with the same feeling. Also: put a headcover 3 cm outside the ball and do not touch it.',
     },
     bg: {
-      title: 'Ръцете слизат далече от тялото (не минават покрай задния джоб)',
-      cue: 'Задният лакът към задния джоб. Ръцете близо.',
-      why: 'От горе ръцете тръгват първи. Те слизат далече от тялото, навън към топката. Тазът се завърта малко, но ръцете не влизат навътре. Тогава стикът идва отвън и шийката може да удари топката. Добрите играчи свалят ръцете близо до тялото: те минават пред задния джоб.',
+      title: 'Ръцете слизат далече от тялото (не минават покрай десния преден джоб)',
+      cue: 'Задният лакът към десния джоб. Ръцете близо.',
+      why: 'От горе ръцете тръгват първи. Те слизат далече от тялото, навън към топката. Тазът се завърта малко, но ръцете не влизат навътре. Тогава стикът идва отвън и шийката може да удари топката. Добрите играчи свалят ръцете близо до тялото: те минават пред десния преден джоб.',
       steps: [
         'Горе оставете първо задния лакът да падне до тялото.',
-        'Усетете как ръцете падат право надолу, близо до задния джоб.',
+        'Усетете как ръцете падат право надолу, близо до десния преден джоб.',
         'Едва след това завъртете гърдите към целта.',
         'Хватът и ръцете са меки. Твърдите ръце хвърлят стика навън.',
       ],
-      drill: 'Упражнение „джоб“. Направете бавни замахи без топка. Спрете по средата надолу: ръцете трябва да са пред задния джоб, на една длан от крака. Направете 10. После половин удари със същото усещане. И още: сложете калъф на 3 см отвъд топката и не го докосвайте.',
+      drill: 'Упражнение „джоб“. Направете бавни замахи без топка. Спрете по средата надолу: ръцете трябва да са пред десния преден джоб, на една длан от крака. Направете 10. После половин удари със същото усещане. И още: сложете калъф на 3 см отвъд топката и не го докосвайте.',
     },
   },
   over_the_top: {
@@ -411,11 +411,11 @@ export const FAULT_TEXT = {
   hands_out: {
     en: {
       title: 'Your hands move out toward the ball',
-      cue: 'Hands stay close. They pass your back pocket.',
+      cue: 'Hands stay close. They pass your right front pocket.',
       why: 'At impact your hands are further from your body than at address. The club moves out toward the ball. Then the neck of the club hits the ball. This is exactly how a shank happens.',
       steps: [
         'Start the downswing with your back elbow. Let it drop toward your back hip.',
-        'Your hands must pass close to your back pocket on the way down.',
+        'Your hands must pass close to your right front pocket on the way down.',
         'Feel that you swing out to the right, but from the inside, with your hands close.',
         'Keep your arms soft. Tense arms push out.',
       ],
@@ -423,11 +423,11 @@ export const FAULT_TEXT = {
     },
     bg: {
       title: 'Ръцете ви излизат напред към топката',
-      cue: 'Ръцете остават близо. Минават покрай задния джоб.',
+      cue: 'Ръцете остават близо. Минават покрай десния преден джоб.',
       why: 'При удара ръцете ви са по-далече от тялото, отколкото при стойката. Стикът се движи навън към топката. Тогава шийката на стика удря топката. Точно така става шанкът.',
       steps: [
         'Започнете замаха надолу със задния лакът. Оставете го да падне към задното бедро.',
-        'Ръцете трябва да минат близо до задния джоб по пътя надолу.',
+        'Ръцете трябва да минат близо до десния преден джоб по пътя надолу.',
         'Усетете, че замахвате навън надясно, но отвътре, с ръце близо до тялото.',
         'Ръцете са меки. Напрегнатите ръце излизат навън.',
       ],

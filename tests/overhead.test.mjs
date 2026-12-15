@@ -156,4 +156,13 @@ for (const slow of [1, 4]) {
   const p0 = st.putts[0];
   check('import stream: the spot that moves first is not the ball; the real ball is found after it', st.putts.length === 1 && p0 && Math.abs(p0.ball.x * W - bx) < 3, `${st.putts.length} ${JSON.stringify(st.log)}`);
 }
+
+// live settings (ball still ~1 s, the ball area changed 4 looks in a row): putts still found, at 60 fps
+{
+  const fr = session([{ pre: 1.5 }, { pre: 1.5, back: 0.45, fwd: 0.3 }, { pre: 1.5, decel: true }], 1);
+  const st = new OverheadStream({ w: 320, h: 240, ts: 1, stillLooks: 12, rollLooks: 4 });
+  for (const f of fr) st.push(f.t, f.gray);
+  st.flush();
+  check('live settings: 3 putts in a row still found', st.putts.length === 3, `${st.putts.length} ${JSON.stringify(st.log)}`);
+}
 console.log(fails ? `\n${fails} FAILED` : '\nALL PASSED');
