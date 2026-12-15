@@ -29,7 +29,7 @@ export function drawBar(ctx, w, h, top, bottom) {
   ctx.font = `bold ${fs}px -apple-system, system-ui, sans-serif`;
   if (top) { ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(0, 0, w, bh); ctx.fillStyle = '#fff'; ctx.fillText(top, fs * 0.6, bh * 0.68); }
   if (bottom) {
-    const lines = wrap(ctx, bottom, w - fs * 1.2).slice(0, 2), H = bh + (lines.length - 1) * fs * 1.25;
+    const lines = wrap(ctx, bottom, w - fs * 1.2).slice(0, 3), H = bh + (lines.length - 1) * fs * 1.25;
     ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(0, h - H, w, H); ctx.fillStyle = '#FFD166';
     lines.forEach((l, i) => ctx.fillText(l, fs * 0.6, h - H + bh * 0.68 + i * fs * 1.25));
   }

@@ -32,7 +32,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.4';
+const APP_VERSION = '2.4.1';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -876,7 +876,12 @@ async function shareVideoAdvice(rec) {
   let v, url;
   try {
     const blob = await store.getVideo(rec.id);
-    url = URL.createObjectURL(blob); v = makeVideo(url, $('#busyVideo')); await loaded(v);
+    // the source video must be ON SCREEN: iPhone Safari does not draw frames of a hidden video
+    // (the shared file then had only the skeleton and text)
+    const host = $('#busyVideo'); host.classList.remove('hidden');
+    url = URL.createObjectURL(blob); v = makeVideo(url, host); await loaded(v);
+    host.style.width = `min(100%, ${(42 * v.videoWidth / v.videoHeight).toFixed(1)}vh)`;
+    $('#busyOverlay').getContext('2d').clearRect(0, 0, $('#busyOverlay').width, $('#busyOverlay').height);
     const cs = coachSummary(rec, u), r = rec.shankRisk || shankRisk(rec.view, rec.metrics);
     const tops = rec.faults.slice(0, 3).map(f => FT(f.id));
     const top = `${scoreTxt(rec.score)} · ${viewShort(rec.view)}${rec.club ? ' · ' + rec.club : ''} · ${bg ? 'ритъм' : 'rhythm'} ${rec.metrics.tempo != null ? fmtMetric('tempo', rec.metrics.tempo, u) : '–'}`;
@@ -907,7 +912,7 @@ async function shareVideoAdvice(rec) {
     const file = new File([out], `swing-${new Date(rec.createdAt).toISOString().slice(0, 16).replace(/[:T]/g, '-')}.mp4`, { type: 'video/mp4' });
     shareFileWithTap(file, out, null, { text, msg: bg ? `Видеото е готово (${fmtBytes(out.size)}). Натиснете „Изпрати“.` : `Video ready (${fmtBytes(out.size)}). Tap Send.` });
   } catch (e) { unbusy(); toast((bg ? 'Видеото не стана: ' : 'Could not make the video: ') + e.message, 4000); }
-  finally { try { v?.remove(); } catch {} if (url) setTimeout(() => URL.revokeObjectURL(url), 60000); }
+  finally { try { v?.remove(); } catch {} $('#busyVideo').classList.add('hidden'); if (url) setTimeout(() => URL.revokeObjectURL(url), 60000); }
 }
 
 // Composite of 4 key positions + text summary, shared to the Claude app via the share sheet.
