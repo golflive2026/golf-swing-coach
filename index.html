@@ -63,6 +63,7 @@
   <section id="tab-library" class="tab">
     <div class="section-head"><h2 data-t="hLibrary">Swing library</h2><span id="libStats" class="muted"></span></div>
     <button class="btn primary wide lib-send" id="libSend">📤 Send new swings to Claude</button>
+    <label class="btn secondary wide" id="libClaudeL"><span id="libClaudeT">📥 Add Claude’s analysis (file from Claude)</span><input type="file" accept=".json,application/json" id="libClaude" hidden></label>
     <div class="filters" id="libFilters">
       <button class="chip active" data-f="all">All</button>
       <button class="chip" data-f="face-on">Face-on</button>
@@ -133,6 +134,7 @@
       <div id="puList"></div>
       <button class="btn secondary wide hidden" id="puMore">More</button>
       <button class="btn primary wide" id="puSend">📤 Send new putts to Claude</button>
+      <label class="btn secondary wide"><span id="puClaudeT">📥 Add Claude’s analysis (file from Claude)</span><input type="file" accept=".json,application/json" id="puClaude" hidden></label>
     </div>
   </section>
 </main>
@@ -185,6 +187,7 @@
       <button class="chip" id="vClear">🧹</button>
       <button class="chip" id="vCompare">⧉ Compare</button>
     </div>
+    <div id="vClaude"></div>
     <div id="vCoach"></div>
     <div class="positions" id="vPositions"></div>
     <div id="vSummary"></div>
@@ -226,6 +229,7 @@
       <label class="chip toggle"><input type="checkbox" id="pvLines" checked> <span id="pvLinesL">lines</span></label>
     </div>
     <div class="positions" id="pvPositions"></div>
+    <div id="pvClaude"></div>
     <div id="pvCoach"></div>
     <div class="pu-row"><span class="muted small" id="pvResL">Result</span><div class="filters tight" id="pvRes"></div></div>
     <button class="btn primary wide" id="pvShareVid">📤 Share video + advice</button>

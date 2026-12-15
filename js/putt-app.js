@@ -10,6 +10,7 @@ import { ClipRecorder, BITRATES, pickMime } from './recorder.js';
 import { makeVideo, loaded, grabFrame, toBlob, cutClip, seek } from './media.js';
 import { speak, stopSpeaking, unlockVoice } from './voice.js';
 import { renderShareVideo, drawBar } from './sharevideo.js';
+import { noteCard, noteSpeech, noteLines } from './claudenotes.js';
 import { FrameCapture, frameCaptureSupported } from './framecap.js';
 
 export const PUTT_ENGINE = '1.0';
@@ -117,7 +118,7 @@ export function initPutting(X) {
     $('#puH').textContent = t.h; $('#puVF').textContent = t.faceOn; $('#puVO').textContent = t.overhead;
     $('#puCamBtn').textContent = P.on ? t.stop : t.start; $('#puImpT').textContent = t.imp;
     $('#puDistL').textContent = t.dist; $('#puResL').textContent = t.last; $('#puMetro').textContent = t.metro; $('#puStimpL').textContent = t.stimp;
-    $('#puSend').textContent = t.send; $('#puSegP').textContent = t.practice; $('#puSegL').textContent = t.library; $('#puDiag').textContent = t.diag; $('#pvShareVid').textContent = t.shareVid; $('#puMore').textContent = t.more; $('#puHowS').textContent = t.how; $('#puHowBody').innerHTML = HOW[LG()] || HOW.en;
+    $('#puSend').textContent = t.send; $('#puSegP').textContent = t.practice; $('#puSegL').textContent = t.library; $('#puDiag').textContent = t.diag; $('#pvShareVid').textContent = t.shareVid; $('#puMore').textContent = t.more; $('#puClaudeT').textContent = LG() === 'bg' ? '📥 Добави анализа на Claude (файл от Claude)' : '📥 Add Claude’s analysis (file from Claude)'; $('#puHowS').textContent = t.how; $('#puHowBody').innerHTML = HOW[LG()] || HOW.en;
     $('#puEmptyText').innerHTML = P.view === 'overhead' ? t.emptyO : t.emptyF; $('#puEmptyIcon').textContent = P.view === 'overhead' ? '📱 ⬇️ ⛳' : '📱 ⟶ 🧍';
     $('#puStimpRow').classList.toggle('hidden', P.view !== 'overhead');
     $('#puSetup').classList.toggle('hidden', P.view !== 'overhead'); $('#puSetupHint').classList.toggle('hidden', P.view !== 'overhead');
@@ -721,7 +722,7 @@ export function initPutting(X) {
     const shown = list.slice(0, P.limit);
     $('#puMore').classList.toggle('hidden', list.length <= P.limit);
     $('#puList').innerHTML = shown.map(r => `<div class="putt-row${r.id === P.lastSeen ? ' last-seen' : ''}" data-id="${r.id}"><img data-th="${r.id}" alt="">
-      <div><div><span class="num">#${r.num}</span> <span class="score ${X.scoreClass(r.score)}" style="position:static">${r.score}</span> <b>${r.distance ? mTxt(r.distance, LG()) : ''}</b> ${r.result && r.result.length ? r.result.map(k => t.res[k]).join(' ') : ''} ${r.fav ? '★' : ''}</div>
+      <div><div><span class="num">#${r.num}</span>${r.claude ? ' 🧠' : ''} <span class="score ${X.scoreClass(r.score)}" style="position:static">${r.score}</span> <b>${r.distance ? mTxt(r.distance, LG()) : ''}</b> ${r.result && r.result.length ? r.result.map(k => t.res[k]).join(' ') : ''} ${r.fav ? '★' : ''}</div>
       <div class="small muted">${X.esc(puttLine(r))}</div>
       <div class="tag">${r.view === 'overhead' ? t.viewO : t.viewF}${r.source === 'import' ? ' · import' : ''} · ${new Date(r.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${r.sentAt ? ' · ✓ Claude' : ''}</div></div>
       <span>${r.faults[0] ? '⚠︎' : '✓'}</span></div>`).join('');
@@ -746,6 +747,7 @@ export function initPutting(X) {
     void bg;
   }
   $('#puSend').onclick = () => sendToClaude(false);
+  $('#puClaude').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f && X.importClaude) X.importClaude(f); };
 
 
   // ---------- putting report for Claude (its own file, not the swing report) ----------
@@ -790,6 +792,7 @@ export function initPutting(X) {
     L.push('', bg ? 'ВСИЧКИ ИЗМЕРВАНИЯ (стойност · идеално · оценка)' : 'ALL MEASUREMENTS (value · ideal · status)');
     const mark = { good: bg ? 'добре' : 'OK', warn: bg ? 'близо' : 'close', bad: bg ? 'извън' : 'OUT', na: '' };
     for (const k of ORDER.filter(k => Number.isFinite(m[k]))) L.push(`  ${puttMetricName(k, LG())}: ${fmtPutt(k, m[k], u)} · ${puttIdeal(k, u) || '–'} · ${mark[statusOf(k, m[k])] || ''}`);
+    if (rec.claude) L.push('', ...noteLines(rec.claude, LG()));
     L.push('', bg ? 'КАК Е ИЗМЕРЕНО' : 'HOW THIS WAS MEASURED');
     L.push(rec.view === 'overhead'
       ? (bg ? '  Пиксели отгоре: топката (42,67 мм) дава мащаба; патерът и топката се следят кадър по кадър. Ъгълът на лицето е само с печатния маркер.' : '  Overhead pixels: the ball (42.67 mm) gives the scale; putter and ball are followed frame by frame. Face angle only with the printed marker.')
@@ -961,6 +964,9 @@ export function initPutting(X) {
       <button class="btn primary wide" id="pvWalk">${t.coachMe}</button></div>`;
     $('#pvWalk').onclick = () => walk();
     renderResults($('#pvRes'), rec);
+    $('#pvClaude').innerHTML = noteCard(rec.claude, LG());
+    $$('#pvClaude .cl-marks .chip').forEach(b => b.onclick = () => seekTo(rec.claude.marks[+b.dataset.i].t));
+    $('#pvClaude .cl-say')?.addEventListener('click', () => { unlockVoice(); speak(noteSpeech(rec.claude), { interrupt: true, force: true }); });
     $('#pvFaults').innerHTML = rec.faults.length ? rec.faults.map((f, i) => {
       const F = puttFaultText(f.id, LG()), cls = f.severity > 0.6 ? 'sev-high' : f.severity < 0.25 ? 'sev-low' : '';
       return `<div class="fault ${cls}" data-id="${f.id}"><div class="fault-title"><span>${i === 0 ? '① ' : ''}${X.esc(F.title)}</span></div>

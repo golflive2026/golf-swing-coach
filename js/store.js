@@ -21,7 +21,8 @@ const tx = async (stores, mode, fn) => {
   return new Promise((res, rej) => {
     const t = d.transaction(stores, mode);
     const out = fn(t);
-    t.oncomplete = () => res(out && out.result !== undefined ? out.result : out);
+    // a request gives its result (undefined when the key is not there: never the request itself)
+    t.oncomplete = () => res(typeof IDBRequest !== 'undefined' && out instanceof IDBRequest ? out.result : out);
     t.onerror = () => rej(t.error);
     t.onabort = () => rej(t.error);
   });

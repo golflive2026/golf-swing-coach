@@ -12,6 +12,7 @@ import { initPutting } from './putt-app.js';
 import { FrameCapture, frameCaptureSupported } from './framecap.js';
 import { CLUBS, TYPICAL_CARRY, RESULTS, RESULT_TEXT, clubName, toggleResult, shankRisk, shankRiskText, missPatterns, resultStats } from './shotlog.js';
 import { renderShareVideo, drawBar } from './sharevideo.js';
+import { parseReview, noteCard, noteSpeech, noteLines, sessionCard, sessionSpeech } from './claudenotes.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -32,7 +33,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.6.1';
+const APP_VERSION = '2.7';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -73,7 +74,7 @@ const UI = {
     sendAll: '📤 Изпрати всички замахи на Claude (отново)', start: 'Пусни камерата', stop: 'Спри камерата', play: 'Пусни', pause: 'Пауза', next: 'Напред ▶︎', done: 'Готово ✓', auto: '▶︎ Преведи ме през всички стъпки', stopV: '■ Спри' },
 };
 const ui = k => (UI[LG()] || UI.en)[k] ?? UI.en[k];
-function applyUI() { if (putting) putting.applyText(); renderClubChips(); const av = document.getElementById('appVer'); if (av) av.textContent = 'v' + APP_VERSION; $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); document.documentElement.lang = LG(); }
+function applyUI() { if (putting) putting.applyText(); renderClubChips(); const av = document.getElementById('appVer'); if (av) av.textContent = 'v' + APP_VERSION; $$('[data-t]').forEach(el => { el.textContent = ui(el.dataset.t); }); $('#btnCam').textContent = L && L.on ? ui('stop') : ui('start'); $('#lAuto').textContent = ui('auto'); $('#libClaudeT').textContent = LG() === 'bg' ? '📥 Добави анализа на Claude (файл от Claude)' : '📥 Add Claude’s analysis (file from Claude)'; document.documentElement.lang = LG(); }
 const posName = k => (POS_NAMES[LG()] || POS_NAMES.en)[k] || k;
 saveSettings();
 
@@ -522,6 +523,27 @@ async function exportDiagnostics() {
   shareFileWithTap(file, blob);
 }
 
+// ---------------- Claude's analysis back into the app ----------------
+const claudeKey = () => `gsc-claude-session-${activeId}`;
+function claudeSession() { try { return JSON.parse(localStorage.getItem(claudeKey()) || 'null'); } catch { return null; } }
+async function importClaude(file) {
+  const bg = LG() === 'bg';
+  try {
+    const { items, session } = parseReview(await file.text());
+    let n = 0, p = 0;
+    for (const [id, note] of Object.entries(items)) {
+      const r = await store.getSwing(id); if (!r) continue;
+      r.claude = note; await store.updateSwing(r); n++; if (r.kind === 'putt') p++;
+    }
+    if (session) localStorage.setItem(claudeKey(), JSON.stringify(session));
+    const miss = Object.keys(items).length - n;
+    toast(bg ? `Анализът на Claude е добавен към ${n - p} замаха${p ? ` и ${p} пата` : ''}${session ? ' + преглед в Треньор' : ''}${miss ? ` (${miss} не са на този телефон)` : ''}.`
+             : `Claude's analysis added to ${n - p} swing${n - p === 1 ? '' : 's'}${p ? ` and ${p} putt${p === 1 ? '' : 's'}` : ''}${session ? ' + a review on the Coach tab' : ''}${miss ? ` (${miss} not on this phone)` : ''}.`, 5000);
+    thumbUrls.clear(); renderLibrary(); putting?.onShow?.();
+  } catch (e) { toast((bg ? 'Файлът не е анализ от Claude: ' : 'This is not a Claude analysis file: ') + e.message, 5000); }
+}
+$('#libClaude').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importClaude(f); };
+
 // ---------------- library ----------------
 let libFilter = 'all';
 $$('#libFilters .chip').forEach(c => c.onclick = () => {
@@ -557,7 +579,7 @@ async function renderLibrary() {
     html += `<div class="day-head"><span>${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · ${ss.length} swings</span><span>avg ${avg}</span></div><div class="grid">`;
     for (const s of ss) {
       const top = s.faults[0] && FT(s.faults[0].id);
-      html += `<div class="sw-card${s.id === lastSeen ? ' last-seen' : ''}" data-id="${s.id}"><img data-thumb="${s.id}" alt="">
+      html += `<div class="sw-card${s.id === lastSeen ? ' last-seen' : ''}" data-id="${s.id}"><img data-thumb="${s.id}" alt="">${s.claude ? '<span class="cl-badge">🧠</span>' : ''}
         <span class="score ${scoreClass(s.score)}">${scoreTxt(s.score)}</span><span class="tag">${viewShort(s.view)}${s.partial ? ' · PART' : ''}${s.club ? ' · ' + esc(s.club) : ''}${s.result && s.result.length ? ' · ' + s.result.map(k => (RESULT_TEXT[LG()] || RESULT_TEXT.en)[k]).join(' ') : ''}</span>${s.fav ? '<span class="fav-star">★</span>' : ''}
         <div class="meta"><b><span class="num">#${s.num}</span>${top ? esc(top.title) : s.partial && s.partial.address === true ? 'Partial swing' : 'Solid swing'}</b>
         <span class="muted">${new Date(s.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · tempo ${s.metrics.tempo?.toFixed(1) ?? '–'}:1</span></div></div>`;
@@ -750,6 +772,10 @@ function renderViewerInfo() {
     if (C.rec && C.rec.seg.times[c.dataset.k] != null) { v2.pause(); v2.currentTime = C.rec.seg.times[c.dataset.k]; }
     $$('#vPositions .chip').forEach(x => x.classList.toggle('active', x === c));
   });
+  // Claude's deep analysis (imported from a claude-review file), above the app's own coach card
+  $('#vClaude').innerHTML = noteCard(rec.claude, LG());
+  $$('#vClaude .cl-marks .chip').forEach(b => b.onclick = () => seekTo(rec.claude.marks[+b.dataset.i].t));
+  $('#vClaude .cl-say')?.addEventListener('click', () => { unlockVoice(); speak(noteSpeech(rec.claude), { interrupt: true, force: true }); });
   // coach card: good news, the one fix, the swing thought
   const cs = coachSummary(rec, u);
   const bg = LG() === 'bg';
@@ -950,6 +976,7 @@ function swingAnalysisText(rec) {
     L.push(`  ${posName(g).toUpperCase()}`);
     for (const k of ks) L.push(`    ${metricName(k, LG())}: ${fmtMetric(k, m[k], u)} · ${fmtIdeal(k, u) || '–'} · ${mark[metricStatus(k, m[k])] || ''}`);
   }
+  if (rec.claude) L.push('', ...noteLines(rec.claude, LG()));
   L.push('', bg ? 'КАК Е ИЗМЕРЕНО' : 'HOW THIS WAS MEASURED');
   L.push(bg ? '  AI проследява 33 точки на тялото от едно видео (2D). Стикът и топката не се проследяват. Сантиметрите са от ръста. Ъглите от една камера са приблизителни.'
             : '  AI tracks 33 body points in one video (2D). The club and the ball are not tracked. Centimetres come from the golfer\'s height. Angles from one camera are approximate.');
@@ -1189,7 +1216,9 @@ async function renderCoach() {
   html += `<h3>${c.always}</h3>
     <div class="fault"><div class="fault-title">${c.grip}</div><div class="muted small">${c.gripT}</div>
     <div class="fault-actions"><button class="btn small" data-lesson="grip">${c.gripB}</button></div></div>`;
-  $('#coachBody').innerHTML = html;
+  const cls = claudeSession();
+  $('#coachBody').innerHTML = sessionCard(cls, LG()) + html;
+  $('#coachBody .cl-say-s')?.addEventListener('click', () => { unlockVoice(); speak(sessionSpeech(cls), { interrupt: true, force: true }); });
   $$('#coachBody [data-lesson]').forEach(b => b.onclick = () => openLesson(b.dataset.lesson));
   $('#goRecord')?.addEventListener('click', () => showTab('record'));
   $('#playLast')?.addEventListener('click', async () => { await openViewer(all[0].id); coachWalk(); });
@@ -1413,7 +1442,7 @@ async function reanalyseAll(showToast = false) {
 try { // the putting tab must never stop the swing coach from working
   putting = initPutting({
     store, settings, saveSettings, getPose, busy, unbusy, toast, esc, uid, dayKey, scoreClass, shareFileWithTap, APP_VERSION,
-    errors: () => appErrors, poseStats: () => (pose ? { ...pose.stats } : null),
+    errors: () => appErrors, poseStats: () => (pose ? { ...pose.stats } : null), importClaude: f => importClaude(f),
     activeId: () => activeId, me, stopSwingCamera: () => { if (L.on) stopCamera(true); },
     importSwings: files => { showTab('record'); return importSwingFiles(files); },
   });
