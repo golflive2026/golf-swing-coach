@@ -384,7 +384,24 @@ export function analyze(frames, ar, seg, { hand = 'R' } = {}) {
   const A = hasA ? mids(a) : null, TP = mids(top), I = mids(imp), F = hasF ? mids(fin) : null;
   const shW = i => Math.abs(P(i, LM.ls).x - P(i, LM.rs).x);
   const viewFrame = hasA ? a : imp; // shoulders are square to the camera at address / impact
-  const view = shW(viewFrame) / T > (hasA ? 0.5 : 0.45) ? 'face-on' : 'down-the-line';
+  // camera direction: face-on sees the feet apart and the shoulders wide; down-the-line sees the feet one behind the other
+  const feetIn = seenV(0.3, viewFrame, LM.la, LM.ra);
+  const ankR = feetIn ? Math.abs(P(viewFrame, LM.la).x - P(viewFrame, LM.ra).x) / T : null, shR = shW(viewFrame) / T;
+  const view = ankR != null
+    ? (ankR > 0.5 ? 'face-on' : ankR < 0.25 ? 'down-the-line' : shR > 0.5 ? 'face-on' : 'down-the-line')
+    : (shR > (hasA ? 0.5 : 0.45) ? 'face-on' : 'down-the-line');
+  // how far the camera is from the ideal line (feet in line for down-the-line, feet side by side for face-on); stance ≈ 0.87 torso
+  const camera = { view, feet: ankR != null ? +ankR.toFixed(2) : null };
+  if (ankR != null) {
+    const k = Math.min(1, ankR / 0.87);
+    camera.offDeg = Math.round(view === 'down-the-line' ? Math.asin(k) * DEG : 90 - Math.asin(k) * DEG);
+    camera.quality = camera.offDeg <= 10 ? 'good' : camera.offDeg <= 25 ? 'ok' : 'poor';
+  }
+  {
+    const R = hasA ? mids(a) : mids(imp), towardRight = R.hands.x > R.hp.x;
+    // a right-handed golfer seen from behind the hands faces right; seen from the target side he faces left
+    if (view === 'down-the-line') camera.side = (towardRight === (hand === 'R')) ? 'behind' : 'target';
+  }
   const m = {};
   const skipped = [];
   const ok = (cond, label) => { if (!cond) skipped.push(label); return cond; };
@@ -442,7 +459,11 @@ export function analyze(frames, ar, seg, { hand = 'R' } = {}) {
     // early extension needs the address: much of the posture change can happen in the backswing
     if (hasA) {
       m.postureLoss = spine(A) - m.spineImpact; // + = stood up
-      m.hipsTowardBall = (I.hp.x - A.hp.x) * bdir / T;
+      // the back-most hip (the seat side). When the hips turn, the hip middle moves toward the ball even without
+      // standing up; the back-most hip only moves toward the ball when the seat really leaves the "tush line".
+      const rear = i => Math.min(P(i, LM.lh).x * bdir, P(i, LM.rh).x * bdir);
+      m.hipsTowardBall = (rear(imp) - rear(a)) / T;
+      m.hipMidTowardBall = (I.hp.x - A.hp.x) * bdir / T;
       if (ok(seen(a, LM.nose) && seen(imp, LM.nose), 'head toward ball (head not in view)')) m.headTowardBall = (I.nose.x - A.nose.x) * bdir / T;
     } else skipped.push('early extension / shank checks (address not filmed)');
     // HAND PATH (coaches' check, P6 "delivery"): on the way down the hands must come in close to the
@@ -463,7 +484,7 @@ export function analyze(frames, ar, seg, { hand = 'R' } = {}) {
   // A throw from the top ("hit from the top") gets there very fast.
   if (seg.halfDown != null && seg.times.halfDown != null && seg.times.impact > seg.times.top) m.transitionShare = (seg.times.halfDown - seg.times.top) / (seg.times.impact - seg.times.top);
   for (const k of Object.keys(m)) if (!Number.isFinite(m[k])) delete m[k];
-  return { view, metrics: m, partial, skipped };
+  return { view, camera, metrics: m, partial, skipped };
 }
 
 // ---------- metric meta: label, unit, ideal range ----------
@@ -496,6 +517,17 @@ export const METRICS = {
   transitionShare: { label: 'Start of the downswing (share of time)', unit: '%', ideal: [0.55, 0.85], dp: 0 },
   headTowardBall: { label: 'Head toward ball at impact', unit: 'torso', ideal: [-0.1, 0.08], dp: 2 },
   headHeightTop: { label: 'Head drop at top', unit: 'torso', ideal: [-0.08, 0.1], dp: 2 },
+  hipMidTowardBall: { label: 'Hip middle toward ball (turn included)', unit: 'torso', ideal: [-0.05, 0.14], dp: 2 },
+  // club shaft (found in the video picture; only when the shaft is clear)
+  shaftPlaneAddress: { label: 'Shaft angle at address (as seen)', unit: '°', ideal: [35, 70], dp: 0 },
+  buttVsBallP3: { label: 'Grip end at lead arm parallel vs ball line', unit: 'torso', ideal: [-0.3, 0.3], dp: 2 },
+  shaftTop: { label: 'Shaft at the top (0 = level)', unit: '°', ideal: [0, 50], dp: 0 },
+  shaftP6vsPlane: { label: 'Shaft halfway down vs address shaft line', unit: '°', ideal: [-15, 6], dp: 0 },
+  armShaft_armParallel: { label: 'Wrist hinge at lead arm parallel', unit: '°', ideal: [75, 110], dp: 0 },
+  armShaft_top: { label: 'Wrist hinge at the top', unit: '°', ideal: [55, 105], dp: 0 },
+  armShaft_halfDown: { label: 'Wrist angle kept halfway down (lag)', unit: '°', ideal: [60, 120], dp: 0 },
+  shaftLeanAddress: { label: 'Shaft lean at address (+ = hands ahead)', unit: '°', ideal: [-3, 12], dp: 0 },
+  shaftLeanImpact: { label: 'Shaft lean at impact (+ = hands ahead)', unit: '°', ideal: [0, 18], dp: 0 },
 };
 
 export function metricStatus(key, v) {

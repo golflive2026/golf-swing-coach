@@ -34,6 +34,15 @@ Live swings are cut from the camera frames kept in memory (last 15 s, 30 fps JPE
 - **v2.9.2**: putting overhead live shows what it sees: dashed yellow rings fill up while a spot is checked, then a green ring on the ball; "putter ✓" when the putter is set down next to the ball; **"✅ Ready · putt" + a double beep** when everything is still. A missing page element can no longer stop the putting tab; the app repairs itself (clears the cache and reloads once) when the page and the code are different versions after an update.
 - **v2.9.3**: putting live saves a putt only after the putter was set at the ball and the golfer was still ("Ready"); a ball that is moved by hand or foot is taken as a new ball, not a putt. The putter counts also when it was set before the ball was confirmed (compared with 3 s earlier). The ball spot follows where you put the ball. Each overhead putt shows its **measurement accuracy** (high / medium / low from frames per second, how often the ball was seen, ball size). The putting report lists the last 12 putts with their numbers.
 
+## v2.11 — club shaft, swing plane, wrist hinge, true seat line, camera angle
+- **Club shaft found in the video** (js/club.js, no AI model): thin-line search along rays from the hands, followed frame by frame from address; straight lines of the room are removed by comparing with the address picture. Drawn in the viewer: cyan dashed shaft line from address (the "shaft plane"), magenta = the shaft at this moment.
+- **New measures** (only when the shaft is clear): shaft angle at address, grip end at lead-arm-parallel vs the ball line, shaft at the top, shaft halfway down vs the address line (steep/shallow); face-on: wrist hinge at lead arm parallel / top, lag halfway down, shaft lean at address / impact. New faults: steep shaft (shank chain), little hinge, cast, flip.
+- **Seat ("tush") line and face-on hip lines** now touch the body outline (found in the address picture, else 0.22 torso behind the back hip), not a fixed share of the picture width.
+- **Hips toward the ball** now uses the back-most hip: the hip middle also moves toward the ball when the hips turn (old number kept as "hip middle").
+- **Camera direction**: face-on / down the line from behind / from the target side, and how many degrees the camera is off the ideal line (from the feet).
+- Deep review adds P2 and P3 pictures and sharp close-ups of the hands and club (P2, top) for club-face checks.
+- Engine 1.15.
+
 ## v2.10 — shot types, club groups, new shank risk, lessons from top teachers
 - **Shot type**: Auto / Full / Pitch / Chip / Bunker chips on the record tab and a select in the viewer. Auto uses the backswing length. Short shots skip full-swing faults and get their own checks (slowing down into the ball, rushing).
 - **Club groups**: driver, wood, hybrid, iron, wedge. The setup limits move per group (driver: farther from the ball, more tilt, wider stance).

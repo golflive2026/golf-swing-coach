@@ -88,9 +88,9 @@ export const say = (lang, key, ...a) => { const v = (S[lang] || S.en)[key] ?? S.
 // Average body proportions: shoulder-joint width ~0.21 x height, shoulder-to-hip ~0.29 x height.
 const KIND = {
   sw: ['headSwayTop', 'hipSwayTop', 'hipShiftImpact', 'headImpact', 'finishBalance'],
-  torso: ['backswingLength', 'headHeightImpact', 'handsReach', 'hipsTowardBall', 'handsOutImpact', 'headTowardBall', 'headHeightTop', 'handPathGap'],
+  torso: ['backswingLength', 'headHeightImpact', 'handsReach', 'hipsTowardBall', 'handsOutImpact', 'headTowardBall', 'headHeightTop', 'handPathGap', 'hipMidTowardBall', 'buttVsBallP3'],
   pct: ['handsBodyDelivery', 'transitionShare'],
-  deg: ['shoulderTurn', 'hipTurn', 'xFactor', 'spineAddress', 'spineImpact', 'postureLoss', 'kneeFlex', 'trailKneeTop'],
+  deg: ['shaftPlaneAddress', 'shaftTop', 'shaftP6vsPlane', 'armShaft_armParallel', 'armShaft_top', 'armShaft_halfDown', 'shaftLeanAddress', 'shaftLeanImpact', 'shoulderTurn', 'hipTurn', 'xFactor', 'spineAddress', 'spineImpact', 'postureLoss', 'kneeFlex', 'trailKneeTop'],
   s: ['backswingTime', 'downswingTime', 'pauseTop'],
   ratio: ['tempo'],
   x: ['stanceWidth'],
@@ -154,6 +154,16 @@ export const METRIC_TEXT = {
     hipsTowardBall: ['Hips toward ball (impact)', 'How far your hips move toward the ball by impact. The main shank check.'],
     handsOutImpact: ['Hands out at impact', 'How much further from your body your hands are at impact than at address. Shank check.'],
     handsBodyDelivery: ['Hands close to the body on the way down', 'How far your hands are from your body halfway down, compared with address. 100% = as far as at address. Good: well under 100%: the hands come in and pass the right front pocket.'],
+    hipMidTowardBall: ['Hip middle toward the ball', 'The middle of your hips, from address to impact. It moves a little toward the ball when your hips turn, even with good posture. The seat check (the line above) is the real test.'],
+    shaftPlaneAddress: ['Shaft angle at address', 'The angle of the club shaft to the ground, as the camera sees it. The dashed shaft line is drawn from it.'],
+    buttVsBallP3: ['Grip end halfway back', 'When your lead arm is level, the grip end of the club should point at the ball line. Plus = it points beyond the ball (flat). Minus = toward your toes (steep).'],
+    shaftTop: ['Shaft at the top', 'Angle of the shaft to the ground at the top. 0 = level (a full swing). A shorter swing has a bigger number.'],
+    shaftP6vsPlane: ['Shaft halfway down', 'The shaft halfway down, compared with the shaft line at address. Plus = steeper (over the top). Minus = flatter (from inside). Good: on the line or a little flatter.'],
+    armShaft_armParallel: ['Wrist hinge halfway back', 'Angle between your lead arm and the shaft when the arm is level. Coaches want about 90 degrees (an L shape).'],
+    armShaft_top: ['Wrist hinge at the top', 'Angle between your lead arm and the shaft at the top.'],
+    armShaft_halfDown: ['Lag halfway down', 'Angle between your lead arm and the shaft halfway down. A small angle = the wrists keep their hinge. A big angle = you throw the club early (cast).'],
+    shaftLeanAddress: ['Shaft lean at address', 'From the front: is the grip ahead of the club head? Plus = hands ahead.'],
+    shaftLeanImpact: ['Shaft lean at impact', 'From the front, at impact: plus = hands ahead of the club head (good with irons). Minus = the club head passes the hands (flip).'],
     handPathGap: ['Downswing path vs backswing path', 'Where your hands come down, compared with where they went up. Plus = further out (over the top). Good: the same line or a little inside.'],
     transitionShare: ['Start of the downswing', 'How much of the downswing time you use from the top to halfway down. Little = you throw the club from the top. Good: most of the time, a smooth start.'],
     headTowardBall: ['Head toward ball (impact)', 'Head move toward the ball. It shows weight going onto your toes.'],
@@ -184,6 +194,16 @@ export const METRIC_TEXT = {
     hipsTowardBall: ['Таз към топката (удар)', 'Колко тазът тръгва към топката до удара. Основната проверка за шанк.'],
     handsOutImpact: ['Ръце навън при удара', 'Колко по-далече от тялото са ръцете при удара спрямо стойката. Проверка за шанк.'],
     handsBodyDelivery: ['Ръцете близо до тялото надолу', 'Колко далече от тялото са ръцете по средата на замаха надолу, спрямо стойката. 100% = колкото при стойката. Добре: много под 100%: ръцете влизат навътре и минават покрай десния преден джоб.'],
+    hipMidTowardBall: ['Средата на таза към топката', 'Средата на таза от стойката до удара. Тя се движи малко към топката, когато тазът се завърта, дори при добра стойка. Истинската проверка е линията зад седалището.'],
+    shaftPlaneAddress: ['Ъгъл на стика в стойката', 'Ъгълът на стика спрямо земята, както го вижда камерата. От него се чертае пунктираната линия на стика.'],
+    buttVsBallP3: ['Краят на дръжката по средата назад', 'Когато водещата ръка е хоризонтална, краят на дръжката трябва да сочи линията на топката. Плюс = сочи отвъд топката (плоско). Минус = към пръстите на краката (стръмно).'],
+    shaftTop: ['Стикът горе', 'Ъгълът на стика спрямо земята горе. 0 = хоризонтален (пълен замах). При по-къс замах числото е по-голямо.'],
+    shaftP6vsPlane: ['Стикът по средата надолу', 'Стикът по средата надолу спрямо линията на стика в стойката. Плюс = по-стръмно (отгоре-навън). Минус = по-плоско (отвътре). Добре: на линията или малко по-плоско.'],
+    armShaft_armParallel: ['Сгъване на китките по средата назад', 'Ъгълът между водещата ръка и стика, когато ръката е хоризонтална. Треньорите искат около 90 градуса (буква L).'],
+    armShaft_top: ['Сгъване на китките горе', 'Ъгълът между водещата ръка и стика горе.'],
+    armShaft_halfDown: ['Задържане на ъгъла надолу', 'Ъгълът между водещата ръка и стика по средата надолу. Малък ъгъл = китките пазят сгъването. Голям ъгъл = хвърляте стика рано.'],
+    shaftLeanAddress: ['Наклон на стика в стойката', 'Отпред: дръжката пред главата на стика ли е? Плюс = ръцете са напред.'],
+    shaftLeanImpact: ['Наклон на стика в удара', 'Отпред, в удара: плюс = ръцете са пред главата на стика (добре при айръните). Минус = главата задминава ръцете (флип).'],
     handPathGap: ['Път на ръцете надолу спрямо нагоре', 'Къде слизат ръцете спрямо там, където са се качили. Плюс = по-навън (отгоре-навън). Добре: по същата линия или малко навътре.'],
     transitionShare: ['Началото на замаха надолу', 'Колко от времето надолу отива от горе до средата. Малко = хвърляте стика отгоре. Добре: повечето време, плавно начало.'],
     headTowardBall: ['Глава към топката (удар)', 'Движение на главата към топката. Показва тежест на пръстите.'],
@@ -206,7 +226,7 @@ const NARR = {
     hipSwayTop: { pos: 'top', good: 'Your hips turn without sliding.', lo: 'Your hips slide {v} away from the target. They must turn, not slide.', hi: 'Your hips move {v} toward the target at the top. Load into your back leg.' },
     shoulderTurn: { pos: 'top', good: 'Your shoulder turn looks full.', lo: 'Your shoulders turn only about {v}. Turn your back to the target.' },
     pauseTop: { pos: 'top', good: 'Smooth change of direction at the top.', hi: 'Your hands stop at the top for {v}. Keep the motion flowing.' },
-    hipsTowardBall: { pos: 'impact', good: 'Your hips stay back at impact. Good, no early extension.', lo: 'Your hips stay back at impact. Good.', hi: 'Your hips move {v} toward the ball by impact. This is the main cause of shanks.' },
+    hipsTowardBall: { pos: 'impact', good: 'Your hips stay back at impact. Good, no early extension.', lo: 'Your hips stay back at impact. Good.', hi: 'Your seat moves {v} toward the ball by impact. You stand up out of your posture. That can cause shanks.' },
     postureLoss: { pos: 'impact', good: 'You keep your posture through impact.', lo: 'You keep your posture through impact.', hi: 'You stand up {v} between address and impact.' },
     handsBodyDelivery: { pos: 'halfDown', good: 'On the way down your hands come in close to your body. Good.', hi: 'On the way down your hands stay far from your body ({v} of the address gap). They do not pass your right front pocket.' },
     handPathGap: { pos: 'halfDown', good: 'Your hands come down on or inside the way they went up. Good.', hi: 'Your hands come down {v} further out than they went up. That is over the top.' },
@@ -227,7 +247,7 @@ const NARR = {
     hipSwayTop: { pos: 'top', good: 'Тазът се върти, без да се плъзга.', lo: 'Тазът се плъзга {v} встрани от целта. Той трябва да се върти, не да се плъзга.', hi: 'Тазът се мести {v} към целта горе. Натоварете задния крак.' },
     shoulderTurn: { pos: 'top', good: 'Завъртането на раменете изглежда пълно.', lo: 'Раменете се завъртат само около {v}. Обърнете гръб към целта.' },
     pauseTop: { pos: 'top', good: 'Плавна смяна на посоката горе.', hi: 'Ръцете спират горе за {v}. Движението трябва да тече.' },
-    hipsTowardBall: { pos: 'impact', good: 'Тазът остава назад при удара. Добре, няма ранно изправяне.', lo: 'Тазът остава назад при удара. Добре.', hi: 'Тазът тръгва {v} към топката до удара. Това е основната причина за шанк.' },
+    hipsTowardBall: { pos: 'impact', good: 'Тазът остава назад при удара. Добре, няма ранно изправяне.', lo: 'Тазът остава назад при удара. Добре.', hi: 'Седалището тръгва {v} към топката до удара. Излизате от стойката. Това може да даде шанк.' },
     postureLoss: { pos: 'impact', good: 'Запазвате наклона си през удара.', lo: 'Запазвате наклона си през удара.', hi: 'Изправяте се с {v} от стойката до удара.' },
     handsBodyDelivery: { pos: 'halfDown', good: 'По пътя надолу ръцете влизат близо до тялото. Добре.', hi: 'По пътя надолу ръцете остават далече от тялото ({v} от разстоянието при стойката). Не минават покрай десния преден джоб.' },
     handPathGap: { pos: 'halfDown', good: 'Ръцете слизат по пътя, по който са се качили, или навътре. Добре.', hi: 'Ръцете слизат {v} по-навън, отколкото са се качили. Това е отгоре-навън.' },
@@ -250,7 +270,7 @@ export const FAULT_LINK = {
   stop_start: ['top', ['pauseTop', 'tempo']], rushed_backswing: ['rhythm', ['backswingTime']], rushed_transition: ['rhythm', ['tempo']],
   early_extension: ['impact', ['hipsTowardBall', 'postureLoss']], stand_up: ['impact', ['postureLoss']],
   hands_out: ['impact', ['handsOutImpact']], head_toward_ball: ['impact', ['headTowardBall']],
-  hands_away: ['halfDown', ['handsBodyDelivery', 'handsOutImpact']], decel: ['impact', ['tempo']], short_rush: ['top', ['tempo']], over_the_top: ['halfDown', ['handPathGap']],
+  hands_away: ['halfDown', ['handsBodyDelivery', 'handsOutImpact']], decel: ['impact', ['tempo']], short_rush: ['top', ['tempo']], over_the_top: ['halfDown', ['handPathGap']], steep_shaft: ['halfDown', ['shaftP6vsPlane']], little_hinge: ['armParallel', ['armShaft_armParallel']], cast: ['halfDown', ['armShaft_halfDown']], flip: ['impact', ['shaftLeanImpact']],
   head_dip: ['impact', ['headHeightImpact']], head_lift: ['impact', ['headHeightImpact']],
   hanging_back: ['impact', ['hipShiftImpact']], lunging: ['impact', ['headImpact']], poor_finish: ['finish', ['finishBalance']],
 };
@@ -385,7 +405,7 @@ const R = {
     readIntro: 'Ето пълния ви доклад от треньора.',
   },
 };
-const SHANK_CHAIN = ['early_extension', 'hands_away', 'stand_up', 'hands_out', 'over_the_top', 'head_toward_ball', 'too_close', 'too_far'];
+const SHANK_CHAIN = ['early_extension', 'hands_away', 'steep_shaft', 'stand_up', 'hands_out', 'over_the_top', 'head_toward_ball', 'too_close', 'too_far'];
 const PHASE_ORDER = ['address', 'top', 'rhythm', 'impact', 'finish'];
 
 export function medianMetrics(swings) {

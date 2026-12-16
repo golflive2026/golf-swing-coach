@@ -94,6 +94,24 @@ export const FAULTS = [
     severity: m => ramp(m.handPathGap, 0.05, 0.2),
     shank: true,
   },
+  // club shaft checks (only when the app found the shaft in the picture)
+  {
+    id: 'steep_shaft', area: 'Downswing', priority: 1.8, view: 'down-the-line',
+    severity: m => ramp(m.shaftP6vsPlane, 6, 18),
+    shank: true,
+  },
+  {
+    id: 'little_hinge', area: 'Backswing', priority: 3,
+    severity: m => ramp(m.armShaft_armParallel, 125, 150),
+  },
+  {
+    id: 'cast', area: 'Downswing', priority: 2.2,
+    severity: m => ramp(m.armShaft_halfDown, 135, 160),
+  },
+  {
+    id: 'flip', area: 'Impact', priority: 2.5, view: 'face-on',
+    severity: m => ramp(-m.shaftLeanImpact, 2, 10),
+  },
   {
     id: 'head_toward_ball', area: 'Downswing', priority: 2, view: 'down-the-line',
     severity: m => ramp(m.headTowardBall, 0.08, 0.2),
@@ -136,7 +154,7 @@ export const FAULT_BY_ID = Object.fromEntries([...FAULTS, ...SHORT_FAULTS].map(f
 // Shot types: a chip or a pitch is not a short full swing. Coaches (Tour Tempo: 2:1 for the short
 // game; Pelz, Utley: little body, no full turn) do not want a full turn, a full backswing or 3:1 tempo there.
 export const SHOTS = ['auto', 'full', 'pitch', 'chip', 'bunker'];
-const NOT_SHORT = new Set(['short_backswing', 'rushed_backswing', 'rushed_transition', 'stop_start', 'restricted_turn', 'restricted_hips', 'locked_knees', 'poor_finish', 'stance_narrow', 'too_upright', 'too_close', 'hands_away', 'over_the_top']);
+const NOT_SHORT = new Set(['short_backswing', 'rushed_backswing', 'rushed_transition', 'stop_start', 'restricted_turn', 'restricted_hips', 'locked_knees', 'poor_finish', 'stance_narrow', 'too_upright', 'too_close', 'hands_away', 'over_the_top', 'steep_shaft', 'little_hinge', 'cast']);
 // auto: from how high the hands go (hands at the top vs the shoulders, in torso lengths)
 export function shotFromSwing(m) {
   const b = m.backswingLength;
