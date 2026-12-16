@@ -380,7 +380,9 @@ export function analyze(frames, ar, seg, { hand = 'R' } = {}) {
   const hasA = seg.address != null;            // exact or approximate address frame
   const exactA = hasA && !pa && seg.takeaway != null, hasF = !partial.finish;
   const top = seg.top, imp = seg.impactLow ?? seg.impact, fin = seg.finish;
-  const a = hasA ? seg.address : null;
+  // P1 = the last still moment before the club moves (just before the takeaway). The first still frame can be
+  // while the golfer still shuffles the feet or settles the seat, so lines and baselines use P1.
+  const a = hasA ? (exactA ? Math.max(seg.address, seg.takeaway - 2) : seg.address) : null;
   const A = hasA ? mids(a) : null, TP = mids(top), I = mids(imp), F = hasF ? mids(fin) : null;
   const shW = i => Math.abs(P(i, LM.ls).x - P(i, LM.rs).x);
   const viewFrame = hasA ? a : imp; // shoulders are square to the camera at address / impact
@@ -510,7 +512,7 @@ export const METRICS = {
   handsReach: { label: 'Hands vs shoulders (reach)', unit: 'torso', ideal: [-0.05, 0.22], dp: 2 },
   kneeFlex: { label: 'Knee angle at address', unit: '°', ideal: [145, 166], dp: 0 },
   trailKneeTop: { label: 'Trail knee at top', unit: '°', ideal: [140, 170], dp: 0 },
-  hipsTowardBall: { label: 'Hips toward ball at impact', unit: 'torso', ideal: [-0.1, 0.07], dp: 2 },
+  hipsTowardBall: { label: 'Seat toward ball at impact', unit: 'torso', ideal: [-0.4, 0.07], dp: 2 },
   handsOutImpact: { label: 'Hands out toward ball', unit: 'torso', ideal: [-0.1, 0.18], dp: 2 },
   handsBodyDelivery: { label: 'Hands to body on the way down', unit: '×', ideal: [0.4, 0.85], dp: 2 },
   handPathGap: { label: 'Downswing hand path vs backswing', unit: 'torso', ideal: [-0.3, 0.05], dp: 2 },

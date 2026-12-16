@@ -34,6 +34,13 @@ Live swings are cut from the camera frames kept in memory (last 15 s, 30 fps JPE
 - **v2.9.2**: putting overhead live shows what it sees: dashed yellow rings fill up while a spot is checked, then a green ring on the ball; "putter ✓" when the putter is set down next to the ball; **"✅ Ready · putt" + a double beep** when everything is still. A missing page element can no longer stop the putting tab; the app repairs itself (clears the cache and reloads once) when the page and the code are different versions after an update.
 - **v2.9.3**: putting live saves a putt only after the putter was set at the ball and the golfer was still ("Ready"); a ball that is moved by hand or foot is taken as a new ball, not a putt. The putter counts also when it was set before the ball was confirmed (compared with 3 s earlier). The ball spot follows where you put the ball. Each overhead putt shows its **measurement accuracy** (high / medium / low from frames per second, how often the ball was seen, ball size). The putting report lists the last 12 putts with their numbers.
 
+## v2.12 — learns from your tags, P1 baseline, visible re-analysis, club per day
+- **Personal shank model**: from your own tagged shots (5 shanks + 8 others; untagged swings on a day with tags count as not-shank). Only measures with a known shank direction are used. Leave-one-out check shown on the Coach tab. Every swing's shank risk and score are judged again after each new tag.
+- **P1 baseline**: lines and "change since address" measures start from the still moment just before the takeaway (the first still frame can be while the golfer still settles).
+- **Re-analysis is visible**: a message says how many swings were judged again; the library refreshes.
+- **Club for a whole day** in the library day header; shot type and shank-risk badge on the cards.
+- Engine 1.16.
+
 ## v2.11 — club shaft, swing plane, wrist hinge, true seat line, camera angle
 - **Club shaft found in the video** (js/club.js, no AI model): thin-line search along rays from the hands, followed frame by frame from address; straight lines of the room are removed by comparing with the address picture. Drawn in the viewer: cyan dashed shaft line from address (the "shaft plane"), magenta = the shaft at this moment.
 - **New measures** (only when the shaft is clear): shaft angle at address, grip end at lead-arm-parallel vs the ball line, shaft at the top, shaft halfway down vs the address line (steep/shallow); face-on: wrist hinge at lead arm parallel / top, lag halfway down, shaft lean at address / impact. New faults: steep shaft (shank chain), little hinge, cast, flip.

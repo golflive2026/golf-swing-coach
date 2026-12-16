@@ -12,7 +12,7 @@ import { lineChart, barList } from './charts.js';
 import { makeVideo, loaded, grabFrame, toBlob, scanVideo, cutClip, pickTimeScale, estimateTs } from './media.js';
 import { initPutting, PUTT_APP_VERSION } from './putt-app.js';
 import { FrameCapture, frameCaptureSupported } from './framecap.js';
-import { CLUBS, TYPICAL_CARRY, RESULTS, RESULT_TEXT, clubName, toggleResult, shankRisk, shankRiskText, missPatterns, resultStats } from './shotlog.js';
+import { CLUBS, TYPICAL_CARRY, RESULTS, RESULT_TEXT, clubName, toggleResult, shankRisk as shankRiskBase, shankRiskText, missPatterns, resultStats, fitShankModel } from './shotlog.js';
 import { renderShareVideo, drawBar } from './sharevideo.js';
 import { findStartBall, trackLaunch, flightLabel, grayFrames } from './ballflight.js';
 import { parseReview, noteCard, noteSpeech, noteLines, sessionCard, sessionSpeech } from './claudenotes.js';
@@ -36,7 +36,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.11';
+const APP_VERSION = '2.12';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -63,6 +63,30 @@ function saveProfiles() {
   localStorage.setItem('gsc-profiles', JSON.stringify(profiles)); localStorage.setItem('gsc-active', activeId);
 }
 const mine = s => (s.profileId || 'p0') === activeId;
+// personal shank model (learned from the golfer's own tagged shots), one per profile
+const modelKey = () => `gsc-shank-model-${activeId}`;
+let shankModel = (() => { try { return JSON.parse(localStorage.getItem(modelKey())) || null; } catch { return null; } })();
+const shankRisk = (view, m, rec) => shankRiskBase(view, { ...m, ...(rec?.clubM || {}) }, shankModel?.ok ? shankModel : null);
+let refitT = 0;
+// learn again from all tagged shots, then judge every swing again with what was learned
+async function refitShanks({ quiet = false } = {}) {
+  const all = (await mySwings()).filter(r => r.kind !== 'putt');
+  const before = JSON.stringify(shankModel?.parts || null);
+  shankModel = fitShankModel(all);
+  try { localStorage.setItem(modelKey(), JSON.stringify(shankModel)); } catch {}
+  let n = 0;
+  for (const r of all) {
+    const risk = shankRisk(r.view, r.metrics, r);
+    const score = r.partial && r.partial.address === true ? null : swingScore(r.faults, risk);
+    if (JSON.stringify(risk) !== JSON.stringify(r.shankRisk) || score !== r.score) { r.shankRisk = risk; r.score = score; await store.updateSwing(r); n++; }
+  }
+  if (!quiet && shankModel.ok && JSON.stringify(shankModel.parts) !== before) {
+    const bg = LG() === 'bg', c = shankModel.check;
+    toast(bg ? `Научих от вашите удари (${shankModel.shanks} шанка). Преоцених ${n} замаха.` : `Learned from your shots (${shankModel.shanks} shanks). Re-judged ${n} swings.`, 3500);
+  }
+  return n;
+}
+const refitSoon = () => { clearTimeout(refitT); refitT = setTimeout(() => refitShanks().then(() => { renderLibrary(); if (V.rec) renderViewerInfo(); }).catch(() => {}), 1200); };
 async function mySwings() { return (await store.listSwings()).filter(s => s.kind !== 'putt' && mine(s)); }
 const FT = id => ({ ...(FAULT_BY_ID[id] || {}), ...faultText(id, LG()), id });
 const U = () => ({ lang: LG(), heightCm: +settings.heightCm || 178 });
@@ -430,7 +454,7 @@ function resultChips(host, rec, after) {
   host.querySelectorAll('.chip').forEach(b => b.onclick = async e => {
     e.stopPropagation();
     rec.result = toggleResult(rec.result, b.dataset.r);
-    await store.updateSwing(rec);
+    await store.updateSwing(rec); refitSoon();
     resultChips(host, rec, after); after && after(rec);
   });
 }
@@ -628,11 +652,12 @@ async function renderLibrary() {
   for (const [day, ss] of Object.entries(days)) {
     const av = avgScore(ss), avg = av == null ? '–' : Math.round(av);
     const d = new Date(day + 'T12:00:00');
-    html += `<div class="day-head"><span>${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · ${ss.length} swings</span><span>avg ${avg}</span></div><div class="grid">`;
+    const dayClub = ss.every(x => x.club === ss[0].club) ? ss[0].club || '' : '*';
+    html += `<div class="day-head"><span>${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · ${ss.length} swings</span><span><select class="day-club" data-day="${day}" title="club">${dayClub === '*' ? `<option value="*" selected>${bgl ? 'разни' : 'mixed'}</option>` : ''}${['', ...CLUBS].map(c => `<option value="${c}" ${dayClub === c ? 'selected' : ''}>${c ? esc(clubName(c, LG())) : (bgl ? 'стик –' : 'club –')}</option>`).join('')}</select> avg ${avg}</span></div><div class="grid">`;
     for (const s of ss) {
       const top = s.faults[0] && FT(s.faults[0].id);
       html += `<div class="sw-card${s.id === lastSeen ? ' last-seen' : ''}" data-id="${s.id}"><img data-thumb="${s.id}" alt="">
-        <span class="score ${scoreClass(s.score)}">${scoreTxt(s.score)}</span><span class="tag">${viewShort(s.view)}${s.partial ? ' · PART' : ''}${s.club ? ' · ' + esc(s.club) : ''}${s.result && s.result.length ? ' · ' + s.result.map(k => (RESULT_TEXT[LG()] || RESULT_TEXT.en)[k]).join(' ') : ''}</span>${s.fav ? '<span class="fav-star">★</span>' : ''}
+        <span class="score ${scoreClass(s.score)}">${scoreTxt(s.score)}</span><span class="tag">${viewShort(s.view)}${s.partial ? ' · PART' : ''}${s.club ? ' · ' + esc(s.club) : ''}${s.shot && s.shot !== 'full' ? ' · ' + esc(shotName(s.shot)) : ''}${s.shankRisk && s.shankRisk.level !== 'low' ? ` · <span class="shank-${s.shankRisk.level}">⚠︎${s.shankRisk.score}</span>` : ''}${s.result && s.result.length ? ' · ' + s.result.map(k => (RESULT_TEXT[LG()] || RESULT_TEXT.en)[k]).join(' ') : ''}</span>${s.fav ? '<span class="fav-star">★</span>' : ''}
         <div class="meta"><b><span class="num">#${s.num}</span>${s.claude ? '<span class="cl-tag">🧠</span>' : ''}${top ? esc(top.title) : s.partial && s.partial.address === true ? 'Partial swing' : 'Solid swing'}</b>
         <span class="muted">${new Date(s.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · tempo ${s.metrics.tempo?.toFixed(1) ?? '–'}:1</span></div></div>`;
     }
@@ -640,6 +665,12 @@ async function renderLibrary() {
   }
   $('#libList').innerHTML = html;
   $$('#libList .sw-card').forEach(c => c.onclick = () => openViewer(c.dataset.id));
+  // one club for a whole day (sessions are usually one club): every swing of that day is judged again with its limits
+  $$('#libList .day-club').forEach(sel => { sel.onclick = e => e.stopPropagation(); sel.onchange = async () => {
+    if (sel.value === '*') return;
+    for (const r of list.filter(x => x.day === sel.dataset.day)) { r.club = sel.value || null; await rejudge(r, { quiet: true }); }
+    toast(bgl ? 'Стикът е сменен и замахите са преоценени' : 'Club set and swings judged again'); renderLibrary();
+  }; });
   const ls = lastSeen && $(`#libList .sw-card[data-id="${lastSeen}"]`); if (ls && V.scrollBack) { V.scrollBack = false; ls.scrollIntoView({ block: 'center' }); }
   for (const img of $$('#libList img[data-thumb]')) thumbUrl(img.dataset.thumb).then(u => { if (u) img.src = u; });
 }
@@ -705,7 +736,7 @@ function drawStage(rec, video, canvas, ctx, { main = true } = {}) {
   const t = video.currentTime;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const lw = Math.max(3, canvas.width / 200);
-  if ($('#vRefs').checked && rec.seg.address != null) drawRefs(ctx, rec.frames[rec.seg.address].lm, canvas.width, canvas.height, rec.view, rec.shaft?.edges);
+  if ($('#vRefs').checked && rec.seg.address != null) drawRefs(ctx, rec.frames[p1(rec)].lm, canvas.width, canvas.height, rec.view, rec.shaft?.edges);
   if ($('#vRefs').checked && rec.shaft) drawShaft(ctx, canvas.width, canvas.height, rec.view === 'down-the-line' ? shaftPlane(rec) : null, shaftAt(rec, t));
   drawUserLines(rec, ctx, canvas.width, canvas.height);
   if ($('#vRefs').checked && rec.view === 'down-the-line') drawHandPath(rec, ctx, canvas.width, canvas.height, t);
@@ -772,13 +803,16 @@ function drawHandPath(rec, ctx, w, h, t) {
 
 // ---- ball flight start (down-the-line) ----
 // the club or the shot type changed: judge the same body numbers again with that club's / shot's limits
-async function rejudge(rec) {
+async function rejudge(rec, { quiet = false } = {}) {
   rec.faults = faultsFor(rec.view, rec.metrics, rec);
-  rec.score = rec.partial && rec.partial.address === true ? null : swingScore(rec.faults, shankRisk(rec.view, rec.metrics));
-  await store.updateSwing(rec); if (V.rec === rec) renderViewerInfo(); renderLibrary();
+  rec.shankRisk = shankRisk(rec.view, rec.metrics, rec);
+  rec.score = rec.partial && rec.partial.address === true ? null : swingScore(rec.faults, shankRisk(rec.view, rec.metrics, rec));
+  await store.updateSwing(rec); if (quiet) return; if (V.rec === rec) renderViewerInfo(); renderLibrary();
 }
 // ---- club shaft (found in the video pictures) ----
-const SHAFT_V = 1;
+const SHAFT_V = 2;
+// P1: the still moment just before the club moves (same as the engine's baseline)
+const p1 = rec => rec.seg.takeaway != null && rec.seg.address != null ? Math.max(rec.seg.address, rec.seg.takeaway - 2) : rec.seg.address;
 // the address shaft line: the first frames where the shaft was found (the club still rests at the ball)
 function shaftPlane(rec) { const f = rec.shaft?.f, a = rec.seg.address; if (!f || a == null) return null; for (let i = a; i <= a + 12; i++) if (f[i]) return f[i]; return null; }
 function shaftAt(rec, t) {
@@ -805,8 +839,9 @@ async function runClub(rec, { quiet = false } = {}) {
   try {
     if (st) st.textContent = bg ? '🏌️ Търся стика…' : '🏌️ Finding the club…';
     const lms = fr.map(f => f.lm);
+    const ip = p1(rec), edImg = await grab(fr[ip].t);
+    const ed = bodyEdges(edImg, lms[ip], rec.view);
     const addrImg = await grab(fr[i0].t);
-    const ed = bodyEdges(addrImg, lms[i0], rec.view);
     const tr = await trackShaft(async i => {
       if ((i - i0) % stride) return null;
       if (st) st.textContent = `🏌️ ${Math.round(100 * (i - i0) / (i1 - i0 + 1))}%`;
@@ -1006,7 +1041,7 @@ function renderViewerInfo() {
     ${cs.good.length ? `<div class="cc-good">${cs.good.map(g => `<div>✅ ${esc(g)}</div>`).join('')}</div>` : ''}
     ${cs.fix ? `<div class="cc-fix"><div class="cc-k">${bg ? 'Поправете първо' : 'Fix this first'}</div><b>${esc(cs.fix.title)}</b><div class="small">${esc(cs.fix.line)}</div>
       <div class="fault-cue">“${esc(cs.fix.cue)}”</div></div>` : `<div class="cc-good">👏 ${esc(say(LG(), rec.partial && rec.partial.address === true ? 'walkPartial' : 'walkGood'))}</div>`}
-    ${(() => { const r = rec.shankRisk || shankRisk(rec.view, m); return r ? `<div class="small shank-${r.level}" style="margin:6px 0">⚠︎ ${esc(shankRiskText(r, u))}</div>` : ''; })()}
+    ${(() => { const r = rec.shankRisk || shankRisk(rec.view, m, rec); return r ? `<div class="small shank-${r.level}" style="margin:6px 0">⚠︎ ${esc(shankRiskText(r, u))}</div>` : ''; })()}
     <div class="small muted">${bg ? 'Камерата вижда тялото, не лицето на стика и топката. Отбележете как тръгна топката: така научавам какво причинява вашите пропуски.' : 'The camera sees your body, not the club face or the ball. Tap how the shot went: that is how I learn what causes your misses.'}</div>
     <div class="pu-row" style="margin-top:6px"><span class="muted small">${bg ? 'Стик' : 'Club'}</span><select id="vClub">${['', ...CLUBS].map(c => `<option value="${c}" ${rec.club === c ? 'selected' : ''}>${c ? esc(clubName(c, LG())) : '–'}</option>`).join('')}</select>
       <span class="muted small" id="vCarry">${rec.club ? `${bg ? 'обичайно за 20 хендикап' : 'usual for a 20 handicap'} ≈ ${TYPICAL_CARRY[rec.club]} m` : ''}</span>
@@ -1177,7 +1212,7 @@ $('#vShareVid').onclick = () => shareVideoAdvice(V.rec);
 function swingAnalysisText(rec) {
   const bg = LG() === 'bg', u = U(), m = rec.metrics || {}, L = [];
   const RT = RESULT_TEXT[LG()] || RESULT_TEXT.en;
-  const r = rec.shankRisk ?? shankRisk(rec.view, m);
+  const r = rec.shankRisk ?? shankRisk(rec.view, m, rec);
   const sec = v => v == null ? '–' : (bg ? v.toFixed(2).replace('.', ',') : v.toFixed(2));
   const rule = '────────────────────────────────';
   L.push(bg ? 'АНАЛИЗ НА ЗАМАХА · Swing Coach' : 'GOLF SWING ANALYSIS · Swing Coach', rule);
@@ -1235,7 +1270,7 @@ async function shareVideoAdvice(rec) {
     url = URL.createObjectURL(blob); v = makeVideo(url, host); await loaded(v);
     host.style.width = `min(100%, ${(42 * v.videoWidth / v.videoHeight).toFixed(1)}vh)`;
     $('#busyOverlay').getContext('2d').clearRect(0, 0, $('#busyOverlay').width, $('#busyOverlay').height);
-    const cs = coachSummary(rec, u), r = rec.shankRisk || shankRisk(rec.view, rec.metrics);
+    const cs = coachSummary(rec, u), r = rec.shankRisk || shankRisk(rec.view, rec.metrics, rec);
     const tops = rec.faults.slice(0, 3).map(f => FT(f.id));
     const top = `${scoreTxt(rec.score)} · ${viewShort(rec.view)}${rec.club ? ' · ' + rec.club : ''} · ${bg ? 'ритъм' : 'rhythm'} ${rec.metrics.tempo != null ? fmtMetric('tempo', rec.metrics.tempo, u) : '–'}`;
     const t0 = rec.start || 0, t1 = rec.frames[rec.frames.length - 1].t + 0.1;
@@ -1243,7 +1278,7 @@ async function shareVideoAdvice(rec) {
     const out = await renderShareVideo({
       video: v, t0, t1, slow: 2,
       draw: (ctx, t, w, h) => {
-        if (rec.seg.address != null) drawRefs(ctx, rec.frames[rec.seg.address].lm, w, h, rec.view, rec.shaft?.edges);
+        if (rec.seg.address != null) drawRefs(ctx, rec.frames[p1(rec)].lm, w, h, rec.view, rec.shaft?.edges);
         const i = nearestFrame(rec.frames, t);
         if (i != null && Math.abs(rec.frames[i].t - t) < 0.15 * (rec.ts || 1)) drawSkeleton(ctx, rec.frames[i].lm, w, h, { width: lwOf(w), highlight: tops[0] ? FAULT_PARTS[rec.faults[0].id] || [] : [] });
         let pos = ''; for (const [k] of POSITIONS) if (rec.seg.times[k] != null && Math.abs(rec.seg.times[k] - t) < 0.06 * (rec.ts || 1)) pos = posName(k);
@@ -1281,7 +1316,7 @@ async function shareSwing(rec) {
     for (const k of keys) {
       const c = await grabFrame(v, rec.seg.times[k], 480);
       const ctx = c.getContext('2d');
-      if (rec.seg.address != null) drawRefs(ctx, rec.frames[rec.seg.address].lm, c.width, c.height, rec.view, rec.shaft?.edges);
+      if (rec.seg.address != null) drawRefs(ctx, rec.frames[p1(rec)].lm, c.width, c.height, rec.view, rec.shaft?.edges);
       drawSkeleton(ctx, rec.frames[rec.seg[k]].lm, c.width, c.height, { width: 3 });
       ctx.fillStyle = 'rgba(0,0,0,.7)'; ctx.fillRect(0, 0, c.width, 34);
       ctx.fillStyle = '#fff'; ctx.font = 'bold 20px sans-serif'; ctx.fillText(POSITIONS.find(p => p[0] === k)[1], 10, 24);
@@ -1443,6 +1478,14 @@ async function renderCoach() {
       else if (mp.good >= 3 && mp.bad >= 3) html += `<p class="small">${bg ? 'Тялото ви се движи еднакво при добрите удари и при пропуските. Причината тогава е в ръцете и лицето на стика (хватка, отворено лице, удар с петата), а камерата не вижда стика. Пробвайте урока за хватката по-долу.' : 'Your body moves the same on good shots and on misses. Then the cause is in the hands and the club face (grip, open face, heel strike), which the camera cannot see. Try the grip lesson below.'}</p>`;
       else html += `<p class="small muted">${bg ? `Още: ${Math.max(0, 3 - mp.good)} добри и ${Math.max(0, 3 - mp.bad)} шанка/надясно.` : `Still needed: ${Math.max(0, 3 - mp.good)} good and ${Math.max(0, 3 - mp.bad)} shank/right shots.`}</p>`;
     }
+    // what the app learned from the tagged shots
+    const M = shankModel;
+    if (M && M.ok) {
+      const ck = M.check || {};
+      html += `<div class="small" style="margin-top:8px"><b>🧠 ${bg ? 'Вашият модел за шанк' : 'Your shank model'}</b> · ${bg ? `научен от ${M.shanks} шанка и ${M.others} други удара` : `learned from ${M.shanks} shanks and ${M.others} other shots`}</div>`
+        + M.parts.map(p => `<div class="small">• ${esc(metricName(p.k, LG()))}: ${esc(fmtMetric(p.k, p.mb, U()))} ${bg ? 'при шанк, срещу' : 'on shanks vs'} ${esc(fmtMetric(p.k, p.mg, U()))}</div>`).join('')
+        + `<div class="small muted">${bg ? `Проверка (всеки удар оценен с модел без него): позна ${ck.hit} от ${ck.shanks} шанка; ${ck.falseAlarms} от ${ck.others} други удара също получиха среден или висок риск. Неотбелязаните удари в ден с отбелязани шанкове се смятат за не-шанк. Рискът на всички замахи се преоценява при всяка нова отметка.` : `Check (each shot scored by a model learned without it): caught ${ck.hit} of ${ck.shanks} shanks; ${ck.falseAlarms} of ${ck.others} other shots also got medium or high risk. Untagged swings on a day with tagged shanks count as not-shank. All swings are judged again after every new tag.`}</div>`;
+    } else if (M && !M.ok && M.shanks) html += `<div class="small muted" style="margin-top:8px">${bg ? `Моделът за шанк се учи от 5 шанка и 8 други удара (сега: ${M.shanks} и ${M.others}).` : `The shank model learns from 5 shanks and 8 other shots (now: ${M.shanks} and ${M.others}).`}</div>`;
     html += `</div>`;
   }
   html += `<h3>${c.always}</h3>
@@ -1679,6 +1722,7 @@ async function openProfiles() {
 function switchProfile(id, quiet = false) {
   saveProfiles();
   activeId = id;
+  try { shankModel = JSON.parse(localStorage.getItem(modelKey())) || null; } catch { shankModel = null; }
   const p = me(); for (const k of PERSONAL) if (p[k] !== undefined) settings[k] = p[k];
   saveSettings(); renderProfileChip();
   L.sessionSwings = []; L.count = 0; $('#swingCounter').textContent = '0'; $('#lastSwing').innerHTML = ''; $('#importReport').innerHTML = '';
@@ -1700,7 +1744,7 @@ $('#prAdd').onclick = () => {
 };
 
 // ---------------- re-analyse saved swings when the engine improves ----------------
-const ENGINE_VERSION = '1.15';
+const ENGINE_VERSION = '1.16';
 // the slow-motion speed of the golfer's imported videos (from hand speed, so one wrong guess cannot spread)
 function typicalTs(recs) {
   const e = recs.filter(r => r.source === 'import' && r.frames?.length).map(r => estimateTs(r.frames, r.ar)).filter(Number.isFinite).sort((a, b) => a - b);
@@ -1721,12 +1765,12 @@ async function reanalyseAll(showToast = false) {
       if (!r.shotPick || r.shotPick === 'auto') r.shot = shotFromSwing(metrics);
       const faults = detectFaults(view, { ...metrics, ...(r.clubM || {}) }, { shot: r.shot || 'full', club: r.club });
       Object.assign(r, { seg: sw, ts: pick.ts, view, camera, metrics, faults, partial: (partial.address || partial.finish) ? partial : null, skipped,
-        score: partial.address === true ? null : swingScore(faults, shankRisk(view, metrics)), engine: ENGINE_VERSION, shankRisk: shankRisk(view, metrics) });
+        score: partial.address === true ? null : swingScore(faults, shankRisk(view, metrics, r)), engine: ENGINE_VERSION, shankRisk: shankRisk(view, metrics, r) });
       await store.updateSwing(r); changed++;
     } catch (e) { console.warn('reanalyse', r.id, e); }
   }
   localStorage.setItem('gsc-engine', ENGINE_VERSION);
-  if (showToast) toast(LG() === 'bg' ? `Преанализирани ${changed} замаха` : `Re-analysed ${changed} swings`);
+  if (showToast) { await refitShanks({ quiet: true }); renderLibrary(); toast(LG() === 'bg' ? `Преанализирани ${changed} замаха` : `Re-analysed ${changed} swings`); }
   return changed;
 }
 
@@ -1741,7 +1785,11 @@ try { // the putting tab must never stop the swing coach from working
 } catch (e) { console.warn('putting tab failed to start', e); putting = null; }
 
 // ---------------- boot ----------------
-if (localStorage.getItem('gsc-engine') !== ENGINE_VERSION) reanalyseAll().catch(() => {});
+if (localStorage.getItem('gsc-engine') !== ENGINE_VERSION) (async () => {
+  const n = await reanalyseAll(); await refitShanks({ quiet: true }); renderLibrary();
+  if (n) toast(LG() === 'bg' ? `Нов анализ ${ENGINE_VERSION}: преоцених ${n} замаха (тип удар, грешки, риск от шанк).` : `New analysis ${ENGINE_VERSION}: re-judged ${n} swings (shot type, faults, shank risk).`, 4500);
+})().catch(() => {});
+else refitShanks({ quiet: true }).catch(() => {});
 renderProfileChip(); saveProfiles();
 applyUI();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

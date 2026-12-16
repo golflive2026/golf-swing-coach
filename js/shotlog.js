@@ -38,8 +38,9 @@ const PARTS = [
   { k: 'postureLoss', w: 10, f: v => ramp(v, 5, 12) },
   { k: 'headTowardBall', w: 10, f: v => ramp(v, 0.04, 0.15) },
 ];
-export function shankRisk(view, m) {
+export function shankRisk(view, m, model = null) {
   if (view !== 'down-the-line') return null; // these moves are only seen from behind the ball
+  if (model && model.parts && model.parts.length) return personalRisk(m, model);
   let score = 0; const parts = [];
   for (const p of PARTS) { const s = p.f(m[p.k]); if (s > 0) { score += s * p.w; parts.push({ k: p.k, s: +s.toFixed(2), pts: Math.round(s * p.w) }); } }
   score = Math.min(100, Math.round(score));
@@ -49,6 +50,7 @@ export function shankRisk(view, m) {
 export function shankRiskText(r, { lang = 'en', heightCm = 178 } = {}) {
   if (!r) return '';
   const L = lang === 'bg' ? { low: 'нисък', medium: 'среден', high: 'висок', t: 'Риск от шанк според тялото' } : { low: 'low', medium: 'medium', high: 'high', t: 'Shank risk from your body' };
+  if (r.personal) L.t += lang === 'bg' ? ' (по вашите удари)' : ' (from your own shots)';
   const why = r.parts.slice(0, 3).map(p => p.k).map(k => metricName(k, lang)).join(', ');
   return `${L.t}: ${L[r.level]} (${r.score}/100)${why ? ` · ${why}` : ''}`;
 }
@@ -58,6 +60,7 @@ const CMP = ['handsBodyDelivery', 'transitionShare', 'backswingLength', 'spineAd
 const med = a => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
 const sd = a => { const v = a.filter(Number.isFinite); if (v.length < 2) return NaN; const m = v.reduce((p, q) => p + q, 0) / v.length; return Math.sqrt(v.reduce((p, q) => p + (q - m) ** 2, 0) / (v.length - 1)); };
 export function missPatterns(recs, miss = ['shank', 'right'], { lang = 'en', heightCm = 178 } = {}) {
+  recs = withAssumed(recs);
   const tagged = recs.filter(r => r.result && r.result.length);
   const good = tagged.filter(r => r.result.includes('good'));
   const bad = tagged.filter(r => r.result.some(x => miss.includes(x)));
@@ -77,4 +80,65 @@ export function resultStats(recs) {
   const t = recs.filter(r => r.result && r.result.length), c = {};
   for (const r of t) for (const x of r.result) c[x] = (c[x] || 0) + 1;
   return { n: t.length, counts: c };
+}
+
+// ---- personal shank model: learned from the shots you tagged ----
+// For each measure: where your other shots sit (middle value) and where your shanks sit. A swing scores 0 for that
+// measure at the others' value and 1 at the shanks' value (or beyond). Measures that separate better weigh more.
+// only measures with a known bad direction for shanks (+1 = more is worse): a measure that only happens to differ
+// the other way (e.g. less standing up on your shanks) is a side effect, not a cause, so it is not used
+const PM_DIR = { handsBodyDelivery: 1, transitionShare: -1, backswingLength: -1, spineAddress: 1, handsReach: -1, hipsTowardBall: 1, handsOutImpact: 1, postureLoss: 1, headTowardBall: 1, handPathGap: 1, shaftP6vsPlane: 1, trailKneeTop: 1 };
+const PM = Object.keys(PM_DIR);
+function personalRisk(m, model) {
+  let sum = 0, wsum = 0; const parts = [];
+  for (const p of model.parts) {
+    const v = m[p.k]; if (!Number.isFinite(v)) continue;
+    const s = Math.max(0, Math.min(1, (v - p.mg) / (p.mb - p.mg)));
+    sum += s * p.w; wsum += p.w;
+    if (s > 0) parts.push({ k: p.k, s: +s.toFixed(2), pts: Math.round(s * p.w * 100 / model.wtot) });
+  }
+  if (wsum < model.wtot * 0.5) return null; // too few of the measures were seen in this swing
+  const score = Math.round(100 * sum / wsum);
+  parts.sort((a, b) => b.pts - a.pts);
+  return { score, level: score >= 60 ? 'high' : score >= 40 ? 'medium' : 'low', parts, personal: true };
+}
+function fitParts(shanks, others) {
+  const parts = [];
+  for (const k of PM) {
+    const b = shanks.map(r => r.k[k]).filter(Number.isFinite), g = others.map(r => r.k[k]).filter(Number.isFinite);
+    if (b.length < 4 || g.length < 6) continue;
+    const mb = med(b), mg = med(g), s = sd(b.concat(g));
+    if (!(s > 0)) continue;
+    const eff = (mb - mg) / s;
+    if (Math.abs(eff) >= 0.5 && Math.sign(eff) === PM_DIR[k]) parts.push({ k, mg: +mg.toFixed(4), mb: +mb.toFixed(4), w: +Math.abs(eff).toFixed(2) });
+  }
+  parts.sort((a, b) => b.w - a.w);
+  return parts.slice(0, 6);
+}
+/** recs: swings (down-the-line, tagged). Needs 5 shanks and 8 other tagged shots. */
+// Many golfers tag only the bad shots. On a day with at least one tagged shot, an untagged swing counts as "not a shank".
+export const withAssumed = recs => {
+  const days = new Set(recs.filter(r => r.result && r.result.length).map(r => r.day));
+  return recs.map(r => (r.result && r.result.length) || !days.has(r.day) ? r : { ...r, result: ['good'], assumed: true });
+};
+export function fitShankModel(recs) {
+  const tagged = withAssumed(recs).filter(r => r.view === 'down-the-line' && r.result && r.result.length)
+    .map(r => ({ id: r.id, shank: r.result.includes('shank'), k: { ...r.metrics, ...(r.clubM || {}) } }));
+  const shanks = tagged.filter(t => t.shank), others = tagged.filter(t => !t.shank);
+  if (shanks.length < 5 || others.length < 8) return { ok: false, shanks: shanks.length, others: others.length };
+  const parts = fitParts(shanks, others);
+  if (parts.length < 2) return { ok: false, shanks: shanks.length, others: others.length, weak: true };
+  const model = { ok: true, parts, wtot: parts.reduce((q, p) => q + p.w, 0), shanks: shanks.length, others: others.length, at: Date.now() };
+  // honest check: leave one shot out, learn from the rest, then score the left-out shot
+  let hit = 0, fa = 0;
+  for (const t of tagged) {
+    const ps = fitParts(shanks.filter(x => x !== t), others.filter(x => x !== t));
+    if (ps.length < 2) continue;
+    const r = personalRisk(t.k, { parts: ps, wtot: ps.reduce((q, p) => q + p.w, 0) });
+    if (!r) continue;
+    const flagged = r.score >= 40;
+    if (t.shank && flagged) hit++; if (!t.shank && flagged) fa++;
+  }
+  model.check = { hit, shanks: shanks.length, falseAlarms: fa, others: others.length };
+  return model;
 }
