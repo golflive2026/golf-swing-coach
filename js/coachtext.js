@@ -250,7 +250,7 @@ export const FAULT_LINK = {
   stop_start: ['top', ['pauseTop', 'tempo']], rushed_backswing: ['rhythm', ['backswingTime']], rushed_transition: ['rhythm', ['tempo']],
   early_extension: ['impact', ['hipsTowardBall', 'postureLoss']], stand_up: ['impact', ['postureLoss']],
   hands_out: ['impact', ['handsOutImpact']], head_toward_ball: ['impact', ['headTowardBall']],
-  hands_away: ['halfDown', ['handsBodyDelivery', 'handsOutImpact']], over_the_top: ['halfDown', ['handPathGap']],
+  hands_away: ['halfDown', ['handsBodyDelivery', 'handsOutImpact']], decel: ['impact', ['tempo']], short_rush: ['top', ['tempo']], over_the_top: ['halfDown', ['handPathGap']],
   head_dip: ['impact', ['headHeightImpact']], head_lift: ['impact', ['headHeightImpact']],
   hanging_back: ['impact', ['hipShiftImpact']], lunging: ['impact', ['headImpact']], poor_finish: ['finish', ['finishBalance']],
 };

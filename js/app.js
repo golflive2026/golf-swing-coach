@@ -1,5 +1,6 @@
 import { findSwings, analyze, METRICS, metricStatus, POSITIONS } from './engine.js';
-import { detectFaults, swingScore, sessionPriority, FAULT_BY_ID } from './faults.js';
+import { lessonsFor, LESSONS } from './lessons.js';
+import { detectFaults, SHOTS, shotFromSwing, clubGroup, swingScore, sessionPriority, FAULT_BY_ID } from './faults.js';
 import { faultText, say, swingCue, narrate, coachSummary, fmtMetric, fmtIdeal, metricName, metricWhat, POS_NAMES, FAULT_LINK, coachReport, medianMetrics, personalInsights } from './coachtext.js';
 import { AutoCapture } from './live.js';
 import { ClipRecorder, BITRATES, pickMime } from './recorder.js';
@@ -28,13 +29,13 @@ const viewShort = v => v === 'face-on' ? 'FACE-ON' : 'DTL';
 // which position best shows each fault
 const FAULT_PHASE = {
   sway: 'top', reverse_pivot: 'top', restricted_turn: 'top', restricted_hips: 'top', short_backswing: 'top',
-  early_extension: 'impact', hands_away: 'halfDown', over_the_top: 'halfDown', hands_out: 'impact', head_toward_ball: 'impact', stand_up: 'impact', head_dip: 'impact', head_lift: 'impact',
+  early_extension: 'impact', decel: 'impact', short_rush: 'top', hands_away: 'halfDown', over_the_top: 'halfDown', hands_out: 'impact', head_toward_ball: 'impact', stand_up: 'impact', head_dip: 'impact', head_lift: 'impact',
   hanging_back: 'impact', lunging: 'impact', poor_finish: 'finish', rushed_transition: 'top', stop_start: 'top', rushed_backswing: 'halfBack',
   too_close: 'address', too_far: 'address', locked_knees: 'address', too_upright: 'address', too_bent: 'address', stance_narrow: 'address', stance_wide: 'address',
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.9.3';
+const APP_VERSION = '2.10';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -385,7 +386,8 @@ async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDat
   const seg2 = { ...seg };
   for (const k of [...POSITIONS.map(p => p[0]), 'impactLow', 'firstFrame', 'lastFrame']) if (seg[k] != null) seg2[k] = seg[k] - first;
   const { view, metrics, partial, skipped } = analyze(kept, ar, seg2, { hand: settings.hand });
-  const faults = detectFaults(view, metrics);
+  const shot = shotOf(metrics);
+  const faults = detectFaults(view, metrics, { shot, club: settings.club });
   // no overall score when the start of the swing is missing (too many checks can't be made)
   const score = partial.address === true ? null : swingScore(faults, shankRisk(view, metrics));
   let thumb = thumbIn;
@@ -399,7 +401,7 @@ async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDat
     frames: kept, seg: seg2, metrics, faults, score, mime: blob.type, size: blob.size, start: Math.max(0, t0), fav: false,
     partial: (partial.address || partial.finish) ? partial : null, skipped, fileName, fileDate,
     focus: settings.focus || '', noVideo: noVideo || undefined,
-    club: settings.club || null, result: [], shankRisk: shankRisk(view, metrics),
+    club: settings.club || null, shot, shotPick: settings.shot || 'auto', result: [], shankRisk: shankRisk(view, metrics),
   };
   await store.saveSwing(rec, blob, thumb);
   return rec;
@@ -407,10 +409,19 @@ async function buildSwing({ blob, frames, ar, ts, source, fileName = '', fileDat
 
 // ---- clubs and shot results (the camera cannot see the ball: the golfer taps what happened) ----
 settings.club ||= '7i';
+const SHOT_TEXT = { en: { auto: 'Auto', full: 'Full', pitch: 'Pitch', chip: 'Chip', bunker: 'Bunker' }, bg: { auto: 'Авто', full: 'Пълен', pitch: 'Пич', chip: 'Чип', bunker: 'Бункер' } };
+const shotName = k => (SHOT_TEXT[LG()] || SHOT_TEXT.en)[k] || k;
+// the shot type of a swing: what you picked, or (Auto) from how high your hands went
+const shotOf = (metrics, pick = settings.shot || 'auto') => pick === 'auto' ? shotFromSwing(metrics) : pick;
+const faultsFor = (view, metrics, rec) => detectFaults(view, metrics, { shot: rec ? rec.shot || 'full' : shotOf(metrics), club: rec ? rec.club : settings.club });
 function renderClubChips() {
   $('#clubL').textContent = LG() === 'bg' ? 'Стик' : 'Club';
   $('#clubChips').innerHTML = CLUBS.map(c => `<button class="chip ${settings.club === c ? 'active' : ''}" data-c="${c}">${c}</button>`).join('');
   $$('#clubChips .chip').forEach(b => b.onclick = () => { settings.club = b.dataset.c; saveSettings(); renderClubChips(); });
+  $('#shotL').textContent = LG() === 'bg' ? 'Удар' : 'Shot';
+  const sp = settings.shot || 'auto';
+  $('#shotChips').innerHTML = SHOTS.map(k => `<button class="chip ${sp === k ? 'active' : ''}" data-s="${k}">${shotName(k)}</button>`).join('');
+  $$('#shotChips .chip').forEach(b => b.onclick = () => { settings.shot = b.dataset.s; saveSettings(); renderClubChips(); });
 }
 function resultChips(host, rec, after) {
   const RT = RESULT_TEXT[LG()] || RESULT_TEXT.en, cur = rec.result || [];
@@ -758,6 +769,12 @@ function drawHandPath(rec, ctx, w, h, t) {
 }
 
 // ---- ball flight start (down-the-line) ----
+// the club or the shot type changed: judge the same body numbers again with that club's / shot's limits
+async function rejudge(rec) {
+  rec.faults = faultsFor(rec.view, rec.metrics, rec);
+  rec.score = rec.partial && rec.partial.address === true ? null : swingScore(rec.faults, shankRisk(rec.view, rec.metrics));
+  await store.updateSwing(rec); if (V.rec === rec) renderViewerInfo(); renderLibrary();
+}
 async function runFlight(rec, { quiet = false } = {}) {
   const bg = LG() === 'bg';
   if (rec.view !== 'down-the-line' || rec.seg.times.impact == null || rec.seg.address == null) return;
@@ -917,21 +934,32 @@ function renderViewerInfo() {
   $('#vCoach').innerHTML = `<div class="card coach-card">
     <div class="cc-row"><span class="cc-score ${scoreClass(rec.score)}">${scoreTxt(rec.score)}</span>
       <div class="cc-meta"><b>${rec.score == null ? (bg ? 'Частичен замах' : 'Partial swing') : (bg ? 'Оценка на движението' : 'Body-motion score')}</b>
-      <span class="muted small">${m.tempo != null ? (bg ? `Замахът назад трае ${Math.round(m.tempo)} пъти колкото замахът надолу. Добре е 3 пъти.` : `Your backswing takes ${Math.round(m.tempo)} times as long as your downswing. Good is 3 times.`) : ''}</span></div></div>
+      <span class="muted small">${m.tempo != null ? (bg ? `Замахът назад трае ${Math.round(m.tempo)} пъти колкото замахът надолу. Добре е ${['chip', 'pitch', 'bunker'].includes(rec.shot) ? 2 : 3} пъти.` : `Your backswing takes ${Math.round(m.tempo)} times as long as your downswing. Good is ${['chip', 'pitch', 'bunker'].includes(rec.shot) ? 2 : 3} times.`) : ''}</span></div></div>
     ${cs.good.length ? `<div class="cc-good">${cs.good.map(g => `<div>✅ ${esc(g)}</div>`).join('')}</div>` : ''}
     ${cs.fix ? `<div class="cc-fix"><div class="cc-k">${bg ? 'Поправете първо' : 'Fix this first'}</div><b>${esc(cs.fix.title)}</b><div class="small">${esc(cs.fix.line)}</div>
       <div class="fault-cue">“${esc(cs.fix.cue)}”</div></div>` : `<div class="cc-good">👏 ${esc(say(LG(), rec.partial && rec.partial.address === true ? 'walkPartial' : 'walkGood'))}</div>`}
     ${(() => { const r = rec.shankRisk || shankRisk(rec.view, m); return r ? `<div class="small shank-${r.level}" style="margin:6px 0">⚠︎ ${esc(shankRiskText(r, u))}</div>` : ''; })()}
     <div class="small muted">${bg ? 'Камерата вижда тялото, не лицето на стика и топката. Отбележете как тръгна топката: така научавам какво причинява вашите пропуски.' : 'The camera sees your body, not the club face or the ball. Tap how the shot went: that is how I learn what causes your misses.'}</div>
     <div class="pu-row" style="margin-top:6px"><span class="muted small">${bg ? 'Стик' : 'Club'}</span><select id="vClub">${['', ...CLUBS].map(c => `<option value="${c}" ${rec.club === c ? 'selected' : ''}>${c ? esc(clubName(c, LG())) : '–'}</option>`).join('')}</select>
-      <span class="muted small" id="vCarry">${rec.club ? `${bg ? 'обичайно за 20 хендикап' : 'usual for a 20 handicap'} ≈ ${TYPICAL_CARRY[rec.club]} m` : ''}</span></div>
+      <span class="muted small" id="vCarry">${rec.club ? `${bg ? 'обичайно за 20 хендикап' : 'usual for a 20 handicap'} ≈ ${TYPICAL_CARRY[rec.club]} m` : ''}</span>
+      <span class="muted small">${bg ? 'Удар' : 'Shot'}</span><select id="vShot">${SHOTS.filter(k => k !== 'auto').map(k => `<option value="${k}" ${(rec.shot || 'full') === k ? 'selected' : ''}>${esc(shotName(k))}</option>`).join('')}</select></div>
     <div class="filters tight" id="vRes" style="margin:6px 0"></div>
     <button class="btn primary wide" id="vWalk">🎙 ${bg ? 'Обясни ми замаха с глас' : 'Coach me through this swing'}</button>
     <button class="btn secondary wide" id="vReport">📋 ${bg ? 'Пълен доклад от треньора' : 'Full coach report'}</button>
     ${cs.fix ? `<button class="btn wide" id="vLesson">${bg ? 'Урок: как да го поправя' : 'Lesson: how to fix it'}</button>` : ''}
   </div>`;
   resultChips($('#vRes'), rec);
-  $('#vClub').onchange = async e => { rec.club = e.target.value || null; await store.updateSwing(rec); $('#vCarry').textContent = rec.club ? `${bg ? 'обичайно за 20 хендикап' : 'usual for a 20 handicap'} ≈ ${TYPICAL_CARRY[rec.club]} m` : ''; };
+  // lessons from top teachers for this swing's faults, shot type and club
+  const ls = lessonsFor(rec, { group: clubGroup(rec.club) });
+  if (ls.length) {
+    const lg = LG(), wrap = document.createElement('details'); wrap.className = 'card lessons';
+    wrap.innerHTML = `<summary>📚 ${bg ? `Уроци от топ треньори (${ls.length})` : `Lessons from top teachers (${ls.length})`}</summary>` + ls.map((l, i) => { const T = l[lg] || l.en; return `<div class="lesson"><b>${esc(T.title)}</b> <span class="muted small">· ${esc(l.coach)}, ${esc(l.src)}</span><ol class="small">${T.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol><button class="btn small" data-say="${i}">🔊 ${bg ? 'Чуй' : 'Listen'}</button></div>`; }).join('')
+      + `<div class="muted small">${bg ? 'Уроците са преразказани с прости думи. Търсете оригиналите по името на треньора.' : 'Lessons retold in plain words. Look up the originals by the teacher’s name.'}</div>`;
+    $('#vCoach').appendChild(wrap);
+    wrap.querySelectorAll('[data-say]').forEach(b => b.onclick = () => { const l = ls[+b.dataset.say], T = l[lg] || l.en; unlockVoice(); speak([T.title, ...T.steps].join(' '), { interrupt: true, force: true }); });
+  }
+  $('#vShot').onchange = async e => { rec.shot = e.target.value; rec.shotPick = rec.shot; await rejudge(rec); };
+  $('#vClub').onchange = async e => { rec.club = e.target.value || null; await rejudge(rec); $('#vCarry').textContent = rec.club ? `${bg ? 'обичайно за 20 хендикап' : 'usual for a 20 handicap'} ≈ ${TYPICAL_CARRY[rec.club]} m` : ''; };
   $('#vReport').onclick = () => openReport({ metrics: rec.metrics, faults: rec.faults, n: 1 }, false);
   $('#vWalk').onclick = () => (W.on ? stopWalk() : coachWalk());
   $('#vLesson')?.addEventListener('click', () => openLesson(cs.fix.id));
@@ -1353,7 +1381,12 @@ async function renderCoach() {
     <div class="fault"><div class="fault-title">${c.grip}</div><div class="muted small">${c.gripT}</div>
     <div class="fault-actions"><button class="btn small" data-lesson="grip">${c.gripB}</button></div></div>`;
   const cls = claudeSession();
-  $('#coachBody').innerHTML = sessionCard(cls, LG()) + html;
+  // all the lessons from top teachers, by topic
+  const TOP = { en: { hands_away: 'Hands close to the body (shank)', shank: 'Shanks', early_extension: 'Early extension', stop_start: 'Rhythm and the top', rushed_transition: 'Transition', too_close: 'Setup distance', decel: 'Chipping and pitching', 'basics:bunker': 'Bunker', 'basics:driver': 'Driver' },
+    bg: { hands_away: 'Ръцете близо до тялото (шанк)', shank: 'Шанкове', early_extension: 'Ранно изправяне', stop_start: 'Ритъм и горната точка', rushed_transition: 'Началото надолу', too_close: 'Разстояние до топката', decel: 'Чип и пич', 'basics:bunker': 'Бункер', 'basics:driver': 'Драйвър' } };
+  const tl = TOP[LG()] || TOP.en, lg = LG();
+  const lib = `<details class="card lessons"><summary>📚 ${lg === 'bg' ? 'Уроци от топ треньори (по теми)' : 'Lessons from top teachers (by topic)'}</summary>${Object.keys(tl).map(k => `<div class="lesson"><b>${esc(tl[k])}</b>${(LESSONS[k] || []).map(l => { const T = l[lg] || l.en; return `<div class="small" style="margin-top:4px"><b>${esc(T.title)}</b> <span class="muted">· ${esc(l.coach)}</span><ol>${T.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol></div>`; }).join('')}</div>`).join('')}</details>`;
+  $('#coachBody').innerHTML = sessionCard(cls, LG()) + html + lib;
   $('#coachBody .cl-say-s')?.addEventListener('click', () => { unlockVoice(); speak(sessionSpeech(cls), { interrupt: true, force: true }); });
   $$('#coachBody [data-lesson]').forEach(b => b.onclick = () => openLesson(b.dataset.lesson));
   $('#goRecord')?.addEventListener('click', () => showTab('record'));
@@ -1589,7 +1622,7 @@ $('#prAdd').onclick = () => {
 };
 
 // ---------------- re-analyse saved swings when the engine improves ----------------
-const ENGINE_VERSION = '1.13';
+const ENGINE_VERSION = '1.14';
 // the slow-motion speed of the golfer's imported videos (from hand speed, so one wrong guess cannot spread)
 function typicalTs(recs) {
   const e = recs.filter(r => r.source === 'import' && r.frames?.length).map(r => estimateTs(r.frames, r.ar)).filter(Number.isFinite).sort((a, b) => a - b);
@@ -1607,7 +1640,8 @@ async function reanalyseAll(showToast = false) {
       const sw = pick.swings[0]; if (!sw) continue;
       const hand = (profiles.find(p => p.id === (r.profileId || 'p0')) || {}).hand || r.hand || 'R';
       const { view, metrics, partial, skipped } = analyze(r.frames, r.ar, sw, { hand });
-      const faults = detectFaults(view, metrics);
+      if (!r.shotPick || r.shotPick === 'auto') r.shot = shotFromSwing(metrics);
+      const faults = detectFaults(view, metrics, { shot: r.shot || 'full', club: r.club });
       Object.assign(r, { seg: sw, ts: pick.ts, view, metrics, faults, partial: (partial.address || partial.finish) ? partial : null, skipped,
         score: partial.address === true ? null : swingScore(faults, shankRisk(view, metrics)), engine: ENGINE_VERSION, shankRisk: shankRisk(view, metrics) });
       await store.updateSwing(r); changed++;

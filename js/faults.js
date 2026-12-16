@@ -125,12 +125,49 @@ export const FAULTS = [
   },
 ];
 
-export const FAULT_BY_ID = Object.fromEntries(FAULTS.map(f => [f.id, f]));
+// short game: the club must accelerate through the ball (downswing not slower than the backswing),
+// and the body stays quiet
+const SHORT_FAULTS = [
+  { id: 'decel', area: 'Tempo', priority: 1.5, view: 'any', short: true, severity: m => ramp(-(m.tempo ?? NaN), -1.6, -1.1) },
+  { id: 'short_rush', area: 'Tempo', priority: 3, view: 'any', short: true, severity: m => ramp(m.tempo, 3.2, 4.5) },
+];
+export const FAULT_BY_ID = Object.fromEntries([...FAULTS, ...SHORT_FAULTS].map(f => [f.id, f]));
 
-export function detectFaults(view, m) {
-  const out = [];
-  for (const f of FAULTS) {
+// Shot types: a chip or a pitch is not a short full swing. Coaches (Tour Tempo: 2:1 for the short
+// game; Pelz, Utley: little body, no full turn) do not want a full turn, a full backswing or 3:1 tempo there.
+export const SHOTS = ['auto', 'full', 'pitch', 'chip', 'bunker'];
+const NOT_SHORT = new Set(['short_backswing', 'rushed_backswing', 'rushed_transition', 'stop_start', 'restricted_turn', 'restricted_hips', 'locked_knees', 'poor_finish', 'stance_narrow', 'too_upright', 'too_close', 'hands_away', 'over_the_top']);
+// auto: from how high the hands go (hands at the top vs the shoulders, in torso lengths)
+export function shotFromSwing(m) {
+  const b = m.backswingLength;
+  if (!Number.isFinite(b)) return 'full';
+  return b < -0.55 ? 'chip' : b < -0.2 ? 'pitch' : 'full';
+}
+// club groups: the driver and woods are played from a wider stance, further from the ball and more
+// upright; wedges closer and narrower. Shift the numbers so the same fault limits fit each club.
+export function clubGroup(club) {
+  if (!club) return 'iron';
+  if (club === 'Dr') return 'driver';
+  if (/W$/.test(club) && club !== 'PW' && club !== 'GW' && club !== 'SW' && club !== 'LW') return 'wood';
+  if (club === 'Hy') return 'hybrid';
+  if (['PW', 'GW', 'SW', 'LW'].includes(club)) return 'wedge';
+  return 'iron';
+}
+const SHIFT = {
+  driver: { handsReach: -0.08, spineAddress: 4, stanceWidth: -0.15 },
+  wood: { handsReach: -0.05, spineAddress: 3, stanceWidth: -0.1 },
+  hybrid: { handsReach: -0.03, spineAddress: 1.5, stanceWidth: -0.05 },
+  wedge: { handsReach: 0.03, spineAddress: -1, stanceWidth: 0.1 },
+};
+export function detectFaults(view, m0, { shot = 'full', club = null } = {}) {
+  const out = [], short = shot === 'chip' || shot === 'pitch' || shot === 'bunker';
+  const sh = SHIFT[clubGroup(club)];
+  const m = sh ? { ...m0 } : m0;
+  if (sh) for (const k in sh) if (Number.isFinite(m[k])) m[k] += sh[k];
+  for (const f of [...FAULTS, ...SHORT_FAULTS]) {
     if (f.view !== 'any' && f.view !== view) continue;
+    if (short && NOT_SHORT.has(f.id)) continue;
+    if (f.short && !short) continue;
     const sev = f.severity(m);
     if (sev > 0.05) out.push({ id: f.id, severity: +sev.toFixed(2) });
   }

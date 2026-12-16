@@ -27,12 +27,16 @@ const ramp = (v, a, b) => (!Number.isFinite(v) ? 0 : Math.max(0, Math.min(1, (v 
 // Body movements that move the club toward the ball (heel / hosel contact = shank). Lower
 // thresholds than the faults: this is a warning light, not a verdict.
 const PARTS = [
-  { k: 'hipsTowardBall', w: 30, f: v => ramp(v, 0.03, 0.12) },
-  { k: 'handsOutImpact', w: 25, f: v => ramp(v, 0.1, 0.3) },
-  { k: 'postureLoss', w: 20, f: v => ramp(v, 5, 12) },
-  { k: 'headTowardBall', w: 15, f: v => ramp(v, 0.04, 0.15) },
-  { k: 'trailKneeTop', w: 10, f: v => ramp(v, 170, 178) },
-  { k: 'handsReach', w: 10, f: v => ramp(-v, 0, 0.2) },
+  // from his own tagged shanks (16 Dec, 7 shanks vs 32 others) and the coaches' shank causes
+  { k: 'handsBodyDelivery', w: 25, f: v => ramp(v, 0.5, 0.8) },  // hands far from the body halfway down
+  { k: 'handsReach', w: 20, f: v => ramp(-v, -0.12, 0.05) },     // standing close to the ball
+  { k: 'hipsTowardBall', w: 20, f: v => ramp(v, 0.03, 0.12) },
+  { k: 'transitionShare', w: 15, f: v => ramp(-v, -0.78, -0.62) },// thrown from the top
+  { k: 'backswingLength', w: 15, f: v => ramp(-v, -0.2, 0) },    // short backswing
+  { k: 'handsOutImpact', w: 15, f: v => ramp(v, 0.1, 0.3) },
+  { k: 'spineAddress', w: 10, f: v => ramp(v, 28, 33) },         // bent over the ball
+  { k: 'postureLoss', w: 10, f: v => ramp(v, 5, 12) },
+  { k: 'headTowardBall', w: 10, f: v => ramp(v, 0.04, 0.15) },
 ];
 export function shankRisk(view, m) {
   if (view !== 'down-the-line') return null; // these moves are only seen from behind the ball
@@ -40,7 +44,7 @@ export function shankRisk(view, m) {
   for (const p of PARTS) { const s = p.f(m[p.k]); if (s > 0) { score += s * p.w; parts.push({ k: p.k, s: +s.toFixed(2), pts: Math.round(s * p.w) }); } }
   score = Math.min(100, Math.round(score));
   parts.sort((a, b) => b.pts - a.pts);
-  return { score, level: score >= 45 ? 'high' : score >= 20 ? 'medium' : 'low', parts };
+  return { score, level: score >= 60 ? 'high' : score >= 40 ? 'medium' : 'low', parts };
 }
 export function shankRiskText(r, { lang = 'en', heightCm = 178 } = {}) {
   if (!r) return '';
@@ -50,7 +54,7 @@ export function shankRiskText(r, { lang = 'en', heightCm = 178 } = {}) {
 }
 
 // What do the misses have in common? Compare body numbers of tagged misses with tagged good shots.
-const CMP = ['hipsTowardBall', 'handsOutImpact', 'postureLoss', 'headTowardBall', 'trailKneeTop', 'handsReach', 'spineImpact', 'tempo', 'pauseTop', 'backswingTime', 'headSwayTop', 'hipSwayTop', 'shoulderTurn', 'headHeightTop'];
+const CMP = ['handsBodyDelivery', 'transitionShare', 'backswingLength', 'spineAddress', 'hipsTowardBall', 'handsOutImpact', 'postureLoss', 'headTowardBall', 'trailKneeTop', 'handsReach', 'spineImpact', 'tempo', 'pauseTop', 'backswingTime', 'headSwayTop', 'hipSwayTop', 'shoulderTurn', 'headHeightTop'];
 const med = a => { const s = a.filter(Number.isFinite).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
 const sd = a => { const v = a.filter(Number.isFinite); if (v.length < 2) return NaN; const m = v.reduce((p, q) => p + q, 0) / v.length; return Math.sqrt(v.reduce((p, q) => p + (q - m) ** 2, 0) / (v.length - 1)); };
 export function missPatterns(recs, miss = ['shank', 'right'], { lang = 'en', heightCm = 178 } = {}) {

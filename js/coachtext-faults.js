@@ -358,6 +358,26 @@ export const FAULT_TEXT = {
       drill: 'Упражнение със стол. Сложете стол или голф чантата така, че да докосва седалището при стойката. Удряйте половин замахи. Останете в допир през удара. Петнадесет пъти.',
     },
   },
+  decel: {
+    en: { title: 'The club slows down at the ball (short shot)', cue: 'Short back, firm through.',
+      why: 'In this short shot your downswing is slower than your backswing. The club slows down at the ball. Then you hit it fat or thin, and the distance is never the same. In the short game, the club must speed up through the ball.',
+      steps: ['Make the backswing shorter.', 'Swing through to a finish that is as long as, or longer than, the backswing.', 'Keep the same rhythm: about 2 to 1, back to through.'],
+      drill: 'Chip to a towel 5 m away. Backswing to your back knee, through to your front hip. 10 balls, then 10 with the through-swing a little longer.' },
+    bg: { title: 'Стикът се забавя при топката (къс удар)', cue: 'Кратко назад, твърдо напред.',
+      why: 'При този къс удар замахът надолу е по-бавен от замаха назад. Стикът се забавя при топката. Тогава удряте дебело или тънко и разстоянието никога не е същото. В късата игра стикът трябва да ускорява през топката.',
+      steps: ['Направете замаха назад по-къс.', 'Замахнете напред до финал, който е колкото замаха назад или по-дълъг.', 'Пазете същия ритъм: около 2 към 1, назад към напред.'],
+      drill: 'Чип към кърпа на 5 м. Назад до задното коляно, напред до предното бедро. 10 топки, после 10 с малко по-дълъг замах напред.' },
+  },
+  short_rush: {
+    en: { title: 'The short swing is rushed', cue: 'Even, like a pendulum.',
+      why: 'In this short shot you take the club back slowly and then hit hard. Good short-game players swing back and through at an even pace, about 2 to 1.',
+      steps: ['Count “one” back and “two” through, at the same speed.', 'Let the length of the swing set the distance, not the force.'],
+      drill: 'Three towels at 5, 10 and 15 m. Hit each with the same rhythm, only the swing length changes.' },
+    bg: { title: 'Късият замах е забързан', cue: 'Равномерно, като махало.',
+      why: 'При този къс удар вдигате стика бавно и после удряте силно. Добрите играчи в късата игра замахват назад и напред с равномерно темпо, около 2 към 1.',
+      steps: ['Кажете „едно“ назад и „две“ напред, със същата скорост.', 'Дължината на замаха дава разстоянието, не силата.'],
+      drill: 'Три кърпи на 5, 10 и 15 м. Удряйте всяка със същия ритъм, сменя се само дължината на замаха.' },
+  },
   hands_away: {
     en: {
       title: 'Your hands go down far from your body (not past your right front pocket)',
