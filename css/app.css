@@ -35,7 +35,7 @@ main { padding: 12px 14px 20px; max-width: 760px; margin: 0 auto; }
 .card.setup summary { font-weight: 700; cursor: pointer; } .card.setup ol { padding-left: 20px; margin: 10px 0 0; } .card.setup li { margin: 8px 0; }
 
 /* record stage */
-.stage { position: relative; width: 100%; aspect-ratio: 9 / 16; max-height: 64vh; margin: 0 auto; background: #000; border-radius: var(--r); overflow: hidden; }
+.stage { position: relative; width: 100%; aspect-ratio: 9 / 16; max-height: 64vh; max-width: calc(64vh * var(--ar, 0.5625)); margin: 0 auto; background: #000; border-radius: var(--r); overflow: hidden; }
 .stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .stage-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: var(--muted); padding: 20px; }
 .stage-empty .big { font-size: 40px; margin-bottom: 10px; }
@@ -67,8 +67,8 @@ main { padding: 12px 14px 20px; max-width: 760px; margin: 0 auto; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: calc(6px + var(--safe-t)) 10px 6px; border-bottom: 1px solid var(--line); }
 .sheet-title { font-weight: 700; }
 .sheet-body { overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px 14px calc(24px + var(--safe-b)); flex: 1; max-width: 760px; width: 100%; margin: 0 auto; }
-.vstage { position: relative; width: 100%; max-height: 58vh; aspect-ratio: 9/16; margin: 0 auto; background: #000; border-radius: var(--r); overflow: hidden; }
-.vstage video, .vstage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.vstage { position: relative; width: 100%; max-height: 58vh; max-width: calc(58vh * var(--ar, 0.5625)); aspect-ratio: 9/16; margin: 0 auto; background: #000; border-radius: var(--r); overflow: hidden; }
+.vstage video, .vstage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .pos-label { position: absolute; left: 10px; top: 10px; background: rgba(0,0,0,.7); padding: 4px 10px; border-radius: 8px; font-weight: 700; font-size: 14px; }
 .scrub { width: 100%; margin: 12px 0 6px; accent-color: var(--accent); }
 .vcontrols { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 8px; }

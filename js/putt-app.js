@@ -14,7 +14,7 @@ import { noteCard, noteSpeech, noteLines } from './claudenotes.js';
 import { FrameCapture, frameCaptureSupported } from './framecap.js';
 
 export const PUTT_ENGINE = '1.0';
-export const PUTT_APP_VERSION = '2.12'; // must match APP_VERSION in app.js and the page
+export const PUTT_APP_VERSION = '2.12.1'; // must match APP_VERSION in app.js and the page
 // a missing element (old page still in the phone's cache) must not stop the putting tab
 const NOEL = document.createElement('div');
 const $ = s => document.querySelector(s) || NOEL;
@@ -318,7 +318,7 @@ export function initPutting(X) {
     await cam.play().catch(() => {});
     if (!cam.videoWidth) await new Promise(r => cam.addEventListener('loadedmetadata', r, { once: true }));
     P.ar = cam.videoWidth / cam.videoHeight;
-    $('#puStage').style.aspectRatio = `${cam.videoWidth} / ${cam.videoHeight}`;
+    $('#puStage').style.aspectRatio = `${cam.videoWidth} / ${cam.videoHeight}`; $('#puStage').style.setProperty('--ar', cam.videoWidth / cam.videoHeight);
     ov.width = cam.videoWidth; ov.height = cam.videoHeight;
     P.rec = new ClipRecorder(P.stream, { bitrate: BITRATES[S.quality] });
     // clips from the camera frames + WebCodecs (the iPhone video recorder fails after a restart)
@@ -976,7 +976,7 @@ export function initPutting(X) {
     $('#pvTitle').textContent = `#${rec.num ?? ''} · ${T().putt} · ${rec.view === 'overhead' ? T().viewO : T().viewF} · ${new Date(rec.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
     $('#pvFav').textContent = rec.fav ? '★' : '☆';
     await loaded(pv);
-    $('#pvStage').style.aspectRatio = `${pv.videoWidth} / ${pv.videoHeight}`;
+    $('#pvStage').style.aspectRatio = `${pv.videoWidth} / ${pv.videoHeight}`; $('#pvStage').style.setProperty('--ar', pv.videoWidth / pv.videoHeight);
     pc.width = pv.videoWidth; pc.height = pv.videoHeight;
     pv.currentTime = startT(rec); pv.playbackRate = VW.speed;
     renderInfo();

@@ -36,7 +36,7 @@ const FAULT_PHASE = {
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.12';
+const APP_VERSION = '2.12.1';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -198,7 +198,7 @@ async function startCameraInner() {
   if (!cam.videoWidth) await new Promise(r => cam.addEventListener('loadedmetadata', r, { once: true }));
   try { await getPose(); } catch (e) { toast('Could not load the AI model. Check your connection. ' + e.message, 5000); stopCamera(true); return; }
   L.ar = cam.videoWidth / cam.videoHeight;
-  $('#stage').style.aspectRatio = `${cam.videoWidth} / ${cam.videoHeight}`;
+  $('#stage').style.aspectRatio = `${cam.videoWidth} / ${cam.videoHeight}`; $('#stage').style.setProperty('--ar', cam.videoWidth / cam.videoHeight);
   camCanvas.width = cam.videoWidth; camCanvas.height = cam.videoHeight;
   L.events = [];
   L.rec = new ClipRecorder(L.stream, { bitrate: BITRATES[settings.quality] });
@@ -711,7 +711,7 @@ async function openViewer(id) {
     await loaded(vv); rec.noVideo = true; $('#vSkel').checked = true;
     toast(LG() === 'bg' ? 'Видеото на този замах е повредено: показвам само скелета' : 'This swing\'s video is broken: showing the skeleton only', 3500);
   }
-  $('#vStage').style.aspectRatio = `${vv.videoWidth} / ${vv.videoHeight}`;
+  $('#vStage').style.aspectRatio = `${vv.videoWidth} / ${vv.videoHeight}`; $('#vStage').style.setProperty('--ar', vv.videoWidth / vv.videoHeight);
   vc.width = vv.videoWidth; vc.height = vv.videoHeight;
   vv.currentTime = rec.start || 0;
   vv.playbackRate = V.speed;
@@ -984,7 +984,7 @@ async function openCompare(id) {
   C.rec = rec; C.url = URL.createObjectURL(blob);
   C.label = new Date(rec.createdAt).toLocaleDateString([], { day: 'numeric', month: 'short' });
   v2.src = C.url; await loaded(v2);
-  $('#vStage2').style.aspectRatio = `${v2.videoWidth} / ${v2.videoHeight}`;
+  $('#vStage2').style.aspectRatio = `${v2.videoWidth} / ${v2.videoHeight}`; $('#vStage2').style.setProperty('--ar', v2.videoWidth / v2.videoHeight);
   vc2.width = v2.videoWidth; vc2.height = v2.videoHeight;
   $('#vStage2').classList.remove('hidden'); $('#vStages').classList.add('cmp');
   const key = POSITIONS.map(p => p[0]).find(k => rec.seg.times[k] != null && V.rec.seg.times[k] != null) || 'impact';
