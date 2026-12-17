@@ -10,8 +10,9 @@ const ramp = (v, start, full) => {
 export const FAULTS = [
   // ---------------- SETUP ----------------
   {
-    id: 'too_close', area: 'Setup', priority: 1, view: 'down-the-line',
-    severity: m => ramp(-(m.handsReach ?? NaN), 0.08, 0.25),
+    id: 'too_close', area: 'Setup', priority: 2, view: 'down-the-line',
+    // hands vs shoulders moves with the camera spot: judged softly (hands a little inside the shoulders is normal)
+    severity: m => ramp(-(m.handsReach ?? NaN), 0.15, 0.32),
     shank: true,
   },
   {
@@ -62,7 +63,8 @@ export const FAULTS = [
   },
   {
     id: 'rushed_backswing', area: 'Tempo', priority: 4, view: 'any',
-    severity: m => ramp(-(m.backswingTime ?? NaN), -0.62, -0.45),
+    // fast-tempo tour players take ~0.6 s back (Tour Tempo 18/6): only clearly quicker is a fault
+    severity: m => ramp(-(m.backswingTime ?? NaN), -0.5, -0.38),
   },
   {
     id: 'rushed_transition', area: 'Tempo', priority: 4, view: 'any',
@@ -85,8 +87,8 @@ export const FAULTS = [
     shank: true,
   },
   {
-    id: 'hands_away', area: 'Downswing', priority: 1.5, view: 'down-the-line',
-    severity: m => ramp(m.handsBodyDelivery, 0.78, 1.02), // estimate; to be refined with coach-reviewed swings
+    id: 'hands_away', area: 'Downswing', priority: 2, view: 'down-the-line',
+    severity: m => ramp(m.handsBodyDelivery, 0.85, 1.1), // estimate; to be refined with coach-reviewed swings
     shank: true,
   },
   {
@@ -177,7 +179,7 @@ const SHIFT = {
   hybrid: { handsReach: -0.03, spineAddress: 1.5, stanceWidth: -0.05 },
   wedge: { handsReach: 0.03, spineAddress: -1, stanceWidth: 0.1 },
 };
-export function detectFaults(view, m0, { shot = 'full', club = null } = {}) {
+export function detectFaults(view, m0, { shot = 'full', club = null, launch = null } = {}) {
   const out = [], short = shot === 'chip' || shot === 'pitch' || shot === 'bunker';
   const sh = SHIFT[clubGroup(club)];
   const m = sh ? { ...m0 } : m0;
@@ -186,23 +188,49 @@ export function detectFaults(view, m0, { shot = 'full', club = null } = {}) {
     if (f.view !== 'any' && f.view !== view) continue;
     if (short && NOT_SHORT.has(f.id)) continue;
     if (f.short && !short) continue;
+    if (launch && GUESSES[f.id] && GUESSES[f.id](launch)) continue;
     const sev = f.severity(m);
     if (sev > 0.05) out.push({ id: f.id, severity: +sev.toFixed(2) });
   }
+  if (launch) for (const f of LAUNCH_FAULTS) { const sev = f.severity(launch); if (sev > 0.05) out.push({ id: f.id, severity: +sev.toFixed(2), measured: true }); }
   out.sort((a, b) => rank(a) - rank(b));
   return out;
 }
+// ---- faults measured by a launch monitor (Foresight etc.): what the club really did at impact ----
+export const LAUNCH_FAULTS = [
+  { id: 'heel_strike', area: 'Impact', priority: 1, shank: true, severity: L => ramp(L.heel, 10, 25) },
+  { id: 'toe_strike', area: 'Impact', priority: 2.5, severity: L => ramp(-L.heel, 12, 25) },
+  { id: 'face_closed', area: 'Impact', priority: 2, severity: L => ramp(-L.ftp, 3, 9) },
+  { id: 'face_open', area: 'Impact', priority: 2, severity: L => ramp(L.ftp, 3, 9) },
+  { id: 'path_out_in', area: 'Impact', priority: 2, severity: L => ramp(-L.path, 3, 7) },
+];
+for (const f of LAUNCH_FAULTS) FAULT_BY_ID[f.id] = f;
+// body checks that only guess what the club does: when the launch monitor measured it, the measurement wins
+const GUESSES = { over_the_top: L => Number.isFinite(L.path) && L.path > -2, steep_shaft: L => Number.isFinite(L.path) && L.path > -2,
+  hands_away: L => Number.isFinite(L.path) && Number.isFinite(L.heel) && L.path > -2 && L.heel < 10 };
+
 // lower = more important to fix first: priority first, then severity
 const rank = f => FAULT_BY_ID[f.id].priority - f.severity * 1.5;
 
 // Body-motion score. Weights: setup and shank-chain faults most, rhythm next (it drives the
 // other faults for a 20 handicap), finish least. A shank-risk value (0-100, from body moves that
 // push the club toward the ball) takes off up to 15 more.
-export function swingScore(faults, risk = null) {
+// With launch-monitor numbers the score is half body, half strike (centre of the face, face to path, path):
+// the ball's result counts as much as how the swing looks.
+export function swingScore(faults, risk = null, launch = null) {
   let s = 100;
-  for (const f of faults) { const p = FAULT_BY_ID[f.id].priority; s -= f.severity * (p <= 1.5 ? 22 : p <= 2 ? 16 : p <= 4 ? 14 : 6); }
+  for (const f of faults) { if (f.measured) continue; const p = FAULT_BY_ID[f.id].priority; s -= f.severity * (p <= 1.5 ? 22 : p <= 2 ? 16 : p <= 4 ? 14 : 6); }
   if (risk && Number.isFinite(risk.score)) s -= Math.min(15, risk.score * 0.15);
+  s = Math.max(0, s);
+  if (launch && (Number.isFinite(launch.heel) || Number.isFinite(launch.ftp))) s = 0.5 * s + 0.5 * strikeScore(launch);
   return Math.max(0, Math.round(s));
+}
+export function strikeScore(L) {
+  let s = 100;
+  if (Number.isFinite(L.heel)) s -= Math.min(40, Math.max(0, Math.abs(L.heel) - 6) * 2);   // mm from the sweet spot
+  if (Number.isFinite(L.ftp)) s -= Math.min(30, Math.max(0, Math.abs(L.ftp) - 2) * 4);      // face to path, degrees
+  if (Number.isFinite(L.path)) s -= Math.min(20, Math.max(0, Math.abs(L.path) - 3) * 4);   // club path, degrees
+  return Math.max(0, s);
 }
 
 // Choose the single most important fix across many swings.

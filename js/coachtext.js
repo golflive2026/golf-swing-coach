@@ -405,7 +405,7 @@ const R = {
     readIntro: 'Ето пълния ви доклад от треньора.',
   },
 };
-const SHANK_CHAIN = ['early_extension', 'hands_away', 'steep_shaft', 'stand_up', 'hands_out', 'over_the_top', 'head_toward_ball', 'too_close', 'too_far'];
+const SHANK_CHAIN = ['heel_strike', 'early_extension', 'hands_away', 'steep_shaft', 'stand_up', 'hands_out', 'over_the_top', 'head_toward_ball', 'too_close', 'too_far'];
 const PHASE_ORDER = ['address', 'top', 'rhythm', 'impact', 'finish'];
 
 export function medianMetrics(swings) {

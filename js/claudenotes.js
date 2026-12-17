@@ -14,6 +14,17 @@ const str = (v, n = 600) => typeof v === 'string' ? v.slice(0, n) : '';
 const list = (v, n = 12) => Array.isArray(v) ? v.filter(x => typeof x === 'string').slice(0, n).map(x => x.slice(0, 600)) : [];
 
 // Only plain text and numbers are kept (the file comes from outside the app).
+// launch monitor numbers for one shot (Foresight etc.), only plain numbers in sane ranges
+// heel: strike from the face centre in mm (+ heel, − toe); path: club path ° (+ in-to-out); ftp: face to path ° (+ open);
+// loft, carry m, offline m (+ right), ball / club speed mph, lie ° (+ toe up)
+function launch(o) {
+  if (!o || typeof o !== 'object') return null;
+  const R = { heel: [-60, 60], low: [-40, 40], path: [-20, 20], ftp: [-30, 30], loft: [0, 70], carry: [0, 350], offline: [-150, 150], ball: [0, 220], club: [0, 160], lie: [-15, 15], aoa: [-15, 15] };
+  const out = {}; let n = 0;
+  for (const [k, [a, b]] of Object.entries(R)) { const v = +o[k]; if (o[k] != null && Number.isFinite(v) && v >= a && v <= b) { out[k] = v; n++; } }
+  if (typeof o.src === 'string') out.src = o.src.slice(0, 40);
+  return n ? out : null;
+}
 export function parseReview(json) {
   const d = typeof json === 'string' ? JSON.parse(json) : json;
   if (!d || d.kind !== 'claude-review') throw new Error('not a Claude review file');
@@ -25,6 +36,8 @@ export function parseReview(json) {
       headline: str(n.headline, 300), points: list(n.points), fix: fix(n.fix), verdict: str(n.verdict, 300),
       marks: (Array.isArray(n.marks) ? n.marks : []).filter(m => m && Number.isFinite(+m.t)).slice(0, 8).map(m => ({ t: +m.t, label: str(m.label, 120) })),
       created: str(d.created, 40), lang: str(d.lang, 5), at: Number.isFinite(+n.at) ? +n.at : null,
+      launch: launch(n.launch), club: typeof n.club === 'string' && /^(Dr|3W|5W|Hy|[3-9]i|PW|GW|SW|LW)$/.test(n.club) ? n.club : null,
+      shot: ['full', 'pitch', 'chip', 'bunker'].includes(n.shot) ? n.shot : null,
     };
   }
   const s = d.session && typeof d.session === 'object' ? d.session : null;

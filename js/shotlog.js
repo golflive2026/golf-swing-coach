@@ -50,6 +50,7 @@ export function shankRisk(view, m, model = null) {
 export function shankRiskText(r, { lang = 'en', heightCm = 178 } = {}) {
   if (!r) return '';
   const L = lang === 'bg' ? { low: 'нисък', medium: 'среден', high: 'висок', t: 'Риск от шанк според тялото' } : { low: 'low', medium: 'medium', high: 'high', t: 'Shank risk from your body' };
+  if (r.measured) return lang === 'bg' ? `Риск от шанк (измерен от симулатора): ${L[r.level]} (${r.score}/100) · удар ${Math.abs(r.heel)} мм към ${r.heel >= 0 ? 'петата' : 'върха'}` : `Shank risk (measured by the simulator): ${L[r.level]} (${r.score}/100) · strike ${Math.abs(r.heel)} mm toward the ${r.heel >= 0 ? 'heel' : 'toe'}`;
   if (r.personal) L.t += lang === 'bg' ? ' (по вашите удари)' : ' (from your own shots)';
   const why = r.parts.slice(0, 3).map(p => p.k).map(k => metricName(k, lang)).join(', ');
   return `${L.t}: ${L[r.level]} (${r.score}/100)${why ? ` · ${why}` : ''}`;

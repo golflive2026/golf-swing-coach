@@ -14,7 +14,7 @@ import { noteCard, noteSpeech, noteLines } from './claudenotes.js';
 import { FrameCapture, frameCaptureSupported } from './framecap.js';
 
 export const PUTT_ENGINE = '1.0';
-export const PUTT_APP_VERSION = '2.12.1'; // must match APP_VERSION in app.js and the page
+export const PUTT_APP_VERSION = '2.13'; // must match APP_VERSION in app.js and the page
 // a missing element (old page still in the phone's cache) must not stop the putting tab
 const NOEL = document.createElement('div');
 const $ = s => document.querySelector(s) || NOEL;

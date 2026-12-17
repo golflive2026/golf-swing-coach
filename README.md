@@ -34,6 +34,14 @@ Live swings are cut from the camera frames kept in memory (last 15 s, 30 fps JPE
 - **v2.9.2**: putting overhead live shows what it sees: dashed yellow rings fill up while a spot is checked, then a green ring on the ball; "putter ✓" when the putter is set down next to the ball; **"✅ Ready · putt" + a double beep** when everything is still. A missing page element can no longer stop the putting tab; the app repairs itself (clears the cache and reloads once) when the page and the code are different versions after an update.
 - **v2.9.3**: putting live saves a putt only after the putter was set at the ball and the golfer was still ("Ready"); a ball that is moved by hand or foot is taken as a new ball, not a putt. The putter counts also when it was set before the ball was confirmed (compared with 3 s earlier). The ball spot follows where you put the ball. Each overhead putt shows its **measurement accuracy** (high / medium / low from frames per second, how often the ball was seen, ball size). The putting report lists the last 12 putts with their numbers.
 
+## v2.13 — launch-monitor numbers in the score, calmer camera-sensitive checks
+- Claude's review file can carry per-swing launch numbers (`launch`: heel mm, club path, face to path, loft, carry, offline) and the real club/shot. On import the swing is judged again.
+- With launch numbers: new measured faults (heel/toe strike, face closed/open, path out-to-in); body guesses about the club (over the top, steep shaft, hands away) are dropped when the measured path says otherwise; the score is half body, half strike; shank risk = the measured strike on the face.
+- Camera-sensitive checks softened (hands vs shoulders, hands to body), "rushed backswing" only under 0.5 s (fast-tempo pros take ~0.6 s).
+- Personal shank model is used only when the camera stands where it stood for the shots it learned from; the viewer says when it moved.
+- Deep review: black pictures are taken again (iPhone sometimes returns an empty frame).
+- Engine 1.17.
+
 ## v2.12.1 — overlay sits exactly on the video
 - On iPhone a tall (9:16) video was shown narrower than its box (the box height is capped), but the drawing layer filled the whole box: skeleton and lines were stretched sideways and the seat line looked far from the body. The box now keeps the video's shape (`--ar`), and the drawing layer letterboxes like the video. Only the drawing was wrong: the measures always used the video's own coordinates.
 

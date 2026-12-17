@@ -31,12 +31,12 @@ const viewShort = v => v === 'face-on' ? 'FACE-ON' : 'DTL';
 const FAULT_PHASE = {
   sway: 'top', reverse_pivot: 'top', restricted_turn: 'top', restricted_hips: 'top', short_backswing: 'top',
   early_extension: 'impact', decel: 'impact', short_rush: 'top', hands_away: 'halfDown', over_the_top: 'halfDown', hands_out: 'impact', head_toward_ball: 'impact', stand_up: 'impact', head_dip: 'impact', head_lift: 'impact',
-  hanging_back: 'impact', lunging: 'impact', steep_shaft: 'halfDown', little_hinge: 'armParallel', cast: 'halfDown', flip: 'impact', poor_finish: 'finish', rushed_transition: 'top', stop_start: 'top', rushed_backswing: 'halfBack',
+  hanging_back: 'impact', lunging: 'impact', steep_shaft: 'halfDown', heel_strike: 'impact', toe_strike: 'impact', face_closed: 'impact', face_open: 'impact', path_out_in: 'impact', little_hinge: 'armParallel', cast: 'halfDown', flip: 'impact', poor_finish: 'finish', rushed_transition: 'top', stop_start: 'top', rushed_backswing: 'halfBack',
   too_close: 'address', too_far: 'address', locked_knees: 'address', too_upright: 'address', too_bent: 'address', stance_narrow: 'address', stance_wide: 'address',
 };
 
 // ---------------- settings ----------------
-const APP_VERSION = '2.12.1';
+const APP_VERSION = '2.13';
 let putting = null; // 🎯 Putting tab (js/putt-app.js), set up at boot
 // every error goes into the report for Claude
 const appErrors = [];
@@ -66,18 +66,35 @@ const mine = s => (s.profileId || 'p0') === activeId;
 // personal shank model (learned from the golfer's own tagged shots), one per profile
 const modelKey = () => `gsc-shank-model-${activeId}`;
 let shankModel = (() => { try { return JSON.parse(localStorage.getItem(modelKey())) || null; } catch { return null; } })();
-const shankRisk = (view, m, rec) => shankRiskBase(view, { ...m, ...(rec?.clubM || {}) }, shankModel?.ok ? shankModel : null);
+// camera spot of a swing: how far off the ideal line, and how big the golfer is in the picture (camera distance)
+function camSig(r) {
+  const a = r?.frames?.[r.seg?.address]?.lm; if (!a) return null;
+  return { off: r.camera?.offDeg ?? null, size: Math.max(a[82], a[85]) - a[1] };
+}
+const sameCamera = (sig, M) => !M?.cam || !sig || ((sig.off == null || M.cam.off == null || Math.abs(sig.off - M.cam.off) <= 6) && sig.size / M.cam.size > 0.8 && sig.size / M.cam.size < 1.25);
+const shankRisk = (view, m, rec) => {
+  // measured by the launch monitor: the strike on the face is the real shank risk
+  const h = rec?.launch?.heel;
+  if (Number.isFinite(h)) { const score = Math.round(100 * Math.max(0, Math.min(1, (h - 5) / 25))); return { score, level: score >= 60 ? 'high' : score >= 40 ? 'medium' : 'low', parts: [], measured: true, heel: h }; }
+  const useModel = shankModel?.ok && sameCamera(camSig(rec), shankModel);
+  return shankRiskBase(view, { ...m, ...(rec?.clubM || {}) }, useModel ? shankModel : null);
+};
 let refitT = 0;
 // learn again from all tagged shots, then judge every swing again with what was learned
 async function refitShanks({ quiet = false } = {}) {
   const all = (await mySwings()).filter(r => r.kind !== 'putt');
   const before = JSON.stringify(shankModel?.parts || null);
   shankModel = fitShankModel(all);
+  if (shankModel.ok) { // where the camera stood for the swings it learned from
+    const sigs = all.filter(r => r.view === 'down-the-line' && r.result && r.result.length).map(camSig).filter(Boolean);
+    const md = a => { const v = a.filter(Number.isFinite).sort((x, y) => x - y); return v.length ? v[v.length >> 1] : null; };
+    shankModel.cam = sigs.length ? { off: md(sigs.map(x => x.off)), size: md(sigs.map(x => x.size)) } : null;
+  }
   try { localStorage.setItem(modelKey(), JSON.stringify(shankModel)); } catch {}
   let n = 0;
   for (const r of all) {
     const risk = shankRisk(r.view, r.metrics, r);
-    const score = r.partial && r.partial.address === true ? null : swingScore(r.faults, risk);
+    const score = r.partial && r.partial.address === true ? null : swingScore(r.faults, risk, r.launch);
     if (JSON.stringify(risk) !== JSON.stringify(r.shankRisk) || score !== r.score) { r.shankRisk = risk; r.score = score; await store.updateSwing(r); n++; }
   }
   if (!quiet && shankModel.ok && JSON.stringify(shankModel.parts) !== before) {
@@ -438,7 +455,7 @@ const SHOT_TEXT = { en: { auto: 'Auto', full: 'Full', pitch: 'Pitch', chip: 'Chi
 const shotName = k => (SHOT_TEXT[LG()] || SHOT_TEXT.en)[k] || k;
 // the shot type of a swing: what you picked, or (Auto) from how high your hands went
 const shotOf = (metrics, pick = settings.shot || 'auto') => pick === 'auto' ? shotFromSwing(metrics) : pick;
-const faultsFor = (view, metrics, rec) => detectFaults(view, { ...metrics, ...(rec?.clubM || {}) }, { shot: rec ? rec.shot || 'full' : shotOf(metrics), club: rec ? rec.club : settings.club });
+const faultsFor = (view, metrics, rec) => detectFaults(view, { ...metrics, ...(rec?.clubM || {}) }, { launch: rec?.launch || null, shot: rec ? rec.shot || 'full' : shotOf(metrics), club: rec ? rec.club : settings.club });
 function renderClubChips() {
   $('#clubL').textContent = LG() === 'bg' ? 'Стик' : 'Club';
   $('#clubChips').innerHTML = CLUBS.map(c => `<button class="chip ${settings.club === c ? 'active' : ''}" data-c="${c}">${c}</button>`).join('');
@@ -594,7 +611,14 @@ async function importClaude(file) {
       let r = await store.getSwing(id);
       if (!r && note.at) { byTime ||= new Map((await store.listSwings()).map(x => [x.createdAt, x])); r = byTime.get(note.at) || null; }
       if (!r) continue;
-      r.claude = note; await store.updateSwing(r); n++; if (r.kind === 'putt') p++;
+      r.claude = note;
+      // launch monitor numbers and the real club / shot from Claude's reading of the simulator screen
+      if (note.launch) r.launch = note.launch;
+      if (note.club) r.club = note.club;
+      if (note.shot && r.kind !== 'putt') { r.shot = note.shot; r.shotPick = note.shot; }
+      if (r.kind !== 'putt' && (note.launch || note.club || note.shot)) await rejudge(r, { quiet: true });
+      else await store.updateSwing(r);
+      n++; if (r.kind === 'putt') p++;
     }
     if (session) localStorage.setItem(claudeKey(), JSON.stringify(session));
     const miss = Object.keys(items).length - n;
@@ -806,7 +830,7 @@ function drawHandPath(rec, ctx, w, h, t) {
 async function rejudge(rec, { quiet = false } = {}) {
   rec.faults = faultsFor(rec.view, rec.metrics, rec);
   rec.shankRisk = shankRisk(rec.view, rec.metrics, rec);
-  rec.score = rec.partial && rec.partial.address === true ? null : swingScore(rec.faults, shankRisk(rec.view, rec.metrics, rec));
+  rec.score = rec.partial && rec.partial.address === true ? null : swingScore(rec.faults, shankRisk(rec.view, rec.metrics, rec), rec.launch);
   await store.updateSwing(rec); if (quiet) return; if (V.rec === rec) renderViewerInfo(); renderLibrary();
 }
 // ---- club shaft (found in the video pictures) ----
@@ -1020,7 +1044,8 @@ function renderViewerInfo() {
     const vt = rec.view === 'face-on' ? (bg ? 'отпред (лице към камерата)' : 'face-on (front)') : c?.side === 'target' ? (bg ? 'отстрани, откъм целта' : 'from the target side') : (bg ? 'отзад, по линията (зад ръцете)' : 'down the line (from behind)');
     const q = c?.offDeg == null ? '' : bg ? ` · камерата е ~${c.offDeg}° встрани от идеалната линия${c.quality === 'good' ? ' ✓' : c.quality === 'ok' ? ' (става)' : ' (много: числата са по-неточни)'}` : ` · camera ~${c.offDeg}° off the ideal line${c.quality === 'good' ? ' ✓' : c.quality === 'ok' ? ' (OK)' : ' (a lot: numbers are less exact)'}`;
     const tip = c?.quality === 'poor' || c?.side === 'target' ? (rec.view === 'face-on' ? (bg ? ' Поставете камерата срещу гърдите, на височината на ръцете.' : ' Put the camera in front of your chest, at hand height.') : (bg ? ' Поставете камерата зад ръцете, по линията към целта, така че краката да са един зад друг.' : ' Put the camera behind your hands, on the target line, so your feet are one behind the other.')) : '';
-    $('#vCam').textContent = `📷 ${vt}${q}.${tip}`;
+    const moved = shankModel?.ok && shankModel.cam && !rec.launch && !sameCamera(camSig(rec), shankModel) ? (bg ? ' Камерата е на друго място спрямо ударите, от които моделът за шанк е учил: стойката и разстоянията не са пряко сравними, затова рискът е по общата формула. Дръжте камерата на едно и също място (маркирайте го с тиксо).' : ' The camera stands elsewhere than for the shots the shank model learned from: setup distances are not directly comparable, so the risk uses the general formula. Keep the camera on one spot (mark it with tape).') : '';
+    $('#vCam').textContent = `📷 ${vt}${q}.${tip}${moved}`;
   }
   if (!V.clubBusy) $('#vClubS').textContent = rec.shaft ? (rec.shaft.n ? (LG() === 'bg' ? `🏌️ Стикът е намерен в ${rec.shaft.n} кадъра · 🔁` : `🏌️ Club found in ${rec.shaft.n} frames · 🔁`) : (LG() === 'bg' ? '🏌️ Стикът не се вижда ясно · 🔁' : '🏌️ Club not clear · 🔁')) : '';
   $('#vClubS').onclick = () => { if (!V.clubBusy && !V.flightBusy) runClub(rec); };
@@ -1625,7 +1650,7 @@ async function sendDeep() {
   list = list.slice(0, 40);
   if (!list.length) return toast(bg ? 'Още няма замахи' : 'No swings yet');
   const r3 = v => Math.round(v * 1000) / 1000, host = $('#busyVideo');
-  const out = [];
+  const out = []; let blackPics = 0;
   try {
     for (let i = 0; i < list.length; i++) {
       const rec = list[i];
@@ -1639,11 +1664,14 @@ async function sendDeep() {
           const T = rec.seg.times, ts = rec.ts || 1, d = 1 / 30 * ts;
           const want = { address: T.address, top: T.top, transition: T.halfDown ?? (T.top + T.impact) / 2, impact: T.impact, after1: T.impact + 2 * d, after2: T.impact + 4 * d, finish: T.finish };
           want.halfBack = T.halfBack; want.armParallel = T.armParallel; // P2 and P3: club face and wrist checks
-          for (const [k, t] of Object.entries(want)) { if (t == null) continue; const c = await grabFrame(v, t, 480); pics[k] = c.toDataURL('image/jpeg', 0.7); }
+          // iPhone sometimes hands back an empty (black) picture right after a video opens: wait and take it again
+          const dark = c => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let m = 0, n = 0; for (let i = 0; i < d.length; i += 4 * 97) { m += d[i] + d[i + 1] + d[i + 2]; n++; } return m / (3 * n) < 6; };
+          const grabOK = async (t, w) => { let c; for (let k = 0; k < 4; k++) { c = await grabFrame(v, t + k * 0.001, w); if (!dark(c)) return c; await new Promise(r => setTimeout(r, 250 + k * 250)); } blackPics++; return c; };
+          for (const [k, t] of Object.entries(want)) { if (t == null) continue; const c = await grabOK(t, 480); pics[k] = c.toDataURL('image/jpeg', 0.7); }
           // close-ups of the hands and club (sharper): club face at P2 and at the top
           for (const k of ['halfBack', 'top']) {
             const t = T[k]; if (t == null) continue;
-            const big = await grabFrame(v, t, 1080), lm = rec.frames[nearestFrame(rec.frames, t)].lm;
+            const big = await grabOK(t, 1080), lm = rec.frames[nearestFrame(rec.frames, t)].lm;
             const hx = (lm[45] + lm[48]) / 2 * big.width, hy = (lm[46] + lm[49]) / 2 * big.height, side = Math.round(big.width * 0.42);
             const cc = Object.assign(document.createElement('canvas'), { width: side, height: side });
             cc.getContext('2d').drawImage(big, Math.round(hx - side / 2), Math.round(hy - side / 2), side, side, 0, 0, side, side);
@@ -1657,7 +1685,7 @@ async function sendDeep() {
     }
   } finally { host.classList.add('hidden'); }
   const data = { app: 'golf-swing-coach', kind: 'deep', version: APP_VERSION, created: new Date().toISOString(), ua: navigator.userAgent,
-    golfer: { name: me().name, hand: settings.hand, heightCm: settings.heightCm, lang: LG() }, note: `${list.length} swings with pictures`, swings: out };
+    golfer: { name: me().name, hand: settings.hand, heightCm: settings.heightCm, lang: LG() }, note: `${list.length} swings with pictures`, blackPics, swings: out };
   const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
   const file = new File([blob], `${me().name.replace(/[^\p{L}\p{N}]+/gu, '-')}-deep-${list.length}-${dayKey()}.json`, { type: 'application/json' });
   shareFileWithTap(file, blob, async () => { const now = Date.now(); for (const s of list) { s.sentDeepAt = now; s.sentAt ||= now; await store.updateSwing(s); } renderLibrary(); },
@@ -1744,7 +1772,7 @@ $('#prAdd').onclick = () => {
 };
 
 // ---------------- re-analyse saved swings when the engine improves ----------------
-const ENGINE_VERSION = '1.16';
+const ENGINE_VERSION = '1.17';
 // the slow-motion speed of the golfer's imported videos (from hand speed, so one wrong guess cannot spread)
 function typicalTs(recs) {
   const e = recs.filter(r => r.source === 'import' && r.frames?.length).map(r => estimateTs(r.frames, r.ar)).filter(Number.isFinite).sort((a, b) => a - b);
@@ -1763,9 +1791,9 @@ async function reanalyseAll(showToast = false) {
       const hand = (profiles.find(p => p.id === (r.profileId || 'p0')) || {}).hand || r.hand || 'R';
       const { view, camera, metrics, partial, skipped } = analyze(r.frames, r.ar, sw, { hand });
       if (!r.shotPick || r.shotPick === 'auto') r.shot = shotFromSwing(metrics);
-      const faults = detectFaults(view, { ...metrics, ...(r.clubM || {}) }, { shot: r.shot || 'full', club: r.club });
+      const faults = detectFaults(view, { ...metrics, ...(r.clubM || {}) }, { shot: r.shot || 'full', club: r.club, launch: r.launch || null });
       Object.assign(r, { seg: sw, ts: pick.ts, view, camera, metrics, faults, partial: (partial.address || partial.finish) ? partial : null, skipped,
-        score: partial.address === true ? null : swingScore(faults, shankRisk(view, metrics, r)), engine: ENGINE_VERSION, shankRisk: shankRisk(view, metrics, r) });
+        score: partial.address === true ? null : swingScore(faults, shankRisk(view, metrics, r), r.launch), engine: ENGINE_VERSION, shankRisk: shankRisk(view, metrics, r) });
       await store.updateSwing(r); changed++;
     } catch (e) { console.warn('reanalyse', r.id, e); }
   }
