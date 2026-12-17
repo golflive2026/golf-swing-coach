@@ -179,7 +179,10 @@ const SHIFT = {
   hybrid: { handsReach: -0.03, spineAddress: 1.5, stanceWidth: -0.05 },
   wedge: { handsReach: 0.03, spineAddress: -1, stanceWidth: 0.1 },
 };
-export function detectFaults(view, m0, { shot = 'full', club = null, launch = null } = {}) {
+// setup checks that read a distance or angle across the picture: right only when the camera stands on the ideal line
+const CAMERA_SENSITIVE = new Set(['too_close', 'too_far', 'too_upright', 'hunched', 'hands_away', 'hands_out', 'stance_narrow', 'stance_wide']);
+export function detectFaults(view, m0, { shot = 'full', club = null, launch = null, camera = null } = {}) {
+  const poorCam = camera && camera.quality === 'poor';
   const out = [], short = shot === 'chip' || shot === 'pitch' || shot === 'bunker';
   const sh = SHIFT[clubGroup(club)];
   const m = sh ? { ...m0 } : m0;
@@ -189,6 +192,7 @@ export function detectFaults(view, m0, { shot = 'full', club = null, launch = nu
     if (short && NOT_SHORT.has(f.id)) continue;
     if (f.short && !short) continue;
     if (launch && GUESSES[f.id] && GUESSES[f.id](launch)) continue;
+    if (poorCam && CAMERA_SENSITIVE.has(f.id)) continue; // the camera is too far off its line to judge this
     const sev = f.severity(m);
     if (sev > 0.05) out.push({ id: f.id, severity: +sev.toFixed(2) });
   }

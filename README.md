@@ -34,6 +34,12 @@ Live swings are cut from the camera frames kept in memory (last 15 s, 30 fps JPE
 - **v2.9.2**: putting overhead live shows what it sees: dashed yellow rings fill up while a spot is checked, then a green ring on the ball; "putter ✓" when the putter is set down next to the ball; **"✅ Ready · putt" + a double beep** when everything is still. A missing page element can no longer stop the putting tab; the app repairs itself (clears the cache and reloads once) when the page and the code are different versions after an update.
 - **v2.9.3**: putting live saves a putt only after the putter was set at the ball and the golfer was still ("Ready"); a ball that is moved by hand or foot is taken as a new ball, not a putt. The putter counts also when it was set before the ball was confirmed (compared with 3 s earlier). The ball spot follows where you put the ball. Each overhead putt shows its **measurement accuracy** (high / medium / low from frames per second, how often the ball was seen, ball size). The putting report lists the last 12 putts with their numbers.
 
+## v2.14 — camera-aware checks, 3D points kept, result picture after the ball lands
+- Each frame now keeps the tracker's 3D points (`w`, metres). From them the camera direction is found (face-on ≈ 90°, down the line ≈ 0°). Tested on his garage videos: face-on 87°, DTL 11–27°. Distances along the camera's depth are too short in single-camera 3D (stance 37 cm face-on vs 18–24 cm DTL), so 3D distances are not used for faults yet.
+- When the camera is far off its ideal line, setup-distance checks (too close/far, hands out, stance) are skipped; motions are still measured. The viewer says so.
+- Live: about 8 s after each swing the camera takes a sharp picture (the simulator shows THIS shot's numbers after the ball lands); it goes into the deep review as `result`.
+- Engine 1.18.
+
 ## v2.13 — launch-monitor numbers in the score, calmer camera-sensitive checks
 - Claude's review file can carry per-swing launch numbers (`launch`: heel mm, club path, face to path, loft, carry, offline) and the real club/shot. On import the swing is judged again.
 - With launch numbers: new measured faults (heel/toe strike, face closed/open, path out-to-in); body guesses about the club (over the top, steep shaft, hands away) are dropped when the measured path says otherwise; the score is half body, half strike; shank risk = the measured strike on the face.

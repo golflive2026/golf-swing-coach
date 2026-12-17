@@ -1,3 +1,4 @@
+import { analyze3d } from './engine3d.js';
 // Swing engine: pure functions (no DOM) so it can be unit-tested in Node.
 // Frames: [{ t: seconds, lm: [x0,y0,v0, x1,y1,v1, ... 33 landmarks] }] with
 // x,y normalised 0..1 (MediaPipe image coords, y down). `ar` = width/height.
@@ -399,6 +400,17 @@ export function analyze(frames, ar, seg, { hand = 'R' } = {}) {
     camera.offDeg = Math.round(view === 'down-the-line' ? Math.asin(k) * DEG : 90 - Math.asin(k) * DEG);
     camera.quality = camera.offDeg <= 10 ? 'good' : camera.offDeg <= 25 ? 'ok' : 'poor';
   }
+  // the tracker's 3D points (when kept) give the camera direction without the feet: 0° = down the line, 90° = face-on.
+  // Measured on his videos: face-on 87°, down-the-line 11–27°. (Distances along the camera's depth are too short in
+  // single-camera 3D, so only the direction is used.)
+  try {
+    const r3 = analyze3d(frames, seg, { hand });
+    if (r3) {
+      camera.off3d = r3.camera3d.offLine;
+      const off = view === 'down-the-line' ? camera.off3d : 90 - camera.off3d;
+      if (camera.offDeg == null || ankR == null) { camera.offDeg = off; camera.quality = off <= 10 ? 'good' : off <= 25 ? 'ok' : 'poor'; }
+    }
+  } catch {}
   {
     const R = hasA ? mids(a) : mids(imp), towardRight = R.hands.x > R.hp.x;
     // a right-handed golfer seen from behind the hands faces right; seen from the target side he faces left

@@ -1,3 +1,5 @@
+// 2D point array -> its 3D (world) points from the same detection
+export const worldOf = new WeakMap();
 // MediaPipe Pose Landmarker wrapper (vendored, runs fully on the phone).
 import { PoseLandmarker, FilesetResolver } from '../vendor/mediapipe/vision_bundle.mjs';
 
@@ -41,6 +43,9 @@ export async function createPose(model = 'lite') {
         lm[i * 3 + 1] = Math.round(p[i].y * 10000) / 10000;
         lm[i * 3 + 2] = Math.round((p[i].visibility ?? 1) * 100) / 100;
       }
+      // 3D points in metres (origin between the hips, camera axes): kept beside the 2D points
+      const wp = r.worldLandmarks && r.worldLandmarks[0];
+      if (wp) { const w = new Array(99); for (let i = 0; i < 33; i++) { w[i * 3] = Math.round(wp[i].x * 1000) / 1000; w[i * 3 + 1] = Math.round(wp[i].y * 1000) / 1000; w[i * 3 + 2] = Math.round(wp[i].z * 1000) / 1000; } worldOf.set(lm, w); }
       return lm;
     },
     close() { try { lmk.close(); } catch {} },
